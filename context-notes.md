@@ -1,5 +1,17 @@
 # 결정 기록
 
+## 업그레이드 분석 착수
+
+앱 개선 계획과 슬라이드쇼 지연 조사가 요청 범위다. 이전 검토 기준 178a853과 현재 ade2a84를 사용한다. 사용자 사진/DB에는 접근하지 않고 기존 시험 자산과 별도 합성 자료를 사용한다. 제품 변경·설치·원격 게시 없이 분석 문서만 남긴다.
+
+별도 test-artifacts/upgrade-probe에서 실제 창 XAML·타이머·로더·카탈로그를 링크했다. 최초 시험은 Dispatcher 실행 전 Loaded를 발생시켜 진행되지 않아 폐기했다. Dispatcher 안에서 Loaded를 발생시킨 뒤 1초 설정에서 첫 장 제외 4회 평균이 3199.6ms와 2990.8ms로 기준 1100ms를 초과했다. 이는 모니터 출력이 아닌 Photo.Source 변경 기준이다. 샌드박스 HEIC 임시 파일 접근 거부는 일반 환경에서 공개 샘플로 재검증했다. 출력 픽셀은 JPEG·HEIC 두 입력 모두 각 4쌍 일치했다.
+
+기존 5초 설정 평균 7081.8ms, 한 장 선행 준비와 PNG 왕복을 제거한 결합 실험은 4998.6ms였다. 첫 배포는 DB 변경 없이 추진할 수 있다. 별도 메모리 DB 100만 건 시험의 전체 스캔과 깊은 OFFSET은 매 사진 지연과 다른 문제다. 같은 구간·동시각 정렬까지 대조했으며 실제 DB 변경은 복원 검증 이후로 둔다. [측정 조건과 구현안](docs/upgrade-plan.md), [공식 기술 자료](docs/research-slideshow.md), [코드 검토](docs/upgrade-review.md)를 참조한다.
+
+기존 Release 빌드 0경고/0오류, Index --self-test test-artifacts/upgrade-audit-catalog-01, Desktop --slideshow-test test-artifacts/upgrade-audit-slides-01 모두 exit 0이었다. 기존 앱이 실험 속도를 달성했다는 뜻은 아니다.
+
+마지막 교차 검증에서 1초 설정 비교본의 기존 경로 2902.0ms, 결합안 1225.9ms였다. 최초 1020.8ms보다 느려 1100ms 목표는 반복 충족하지 못했다. 5초 결과를 1초 정시 보장으로 해석하지 않는다.
+
 ## 일일 DB 백업 착수
 
 Release 빌드 0경고/0오류, Index `--self-test test-artifacts/daily-backup-catalog-final`, Desktop `--smoke-test test-artifacts/daily-backup-ui-verified`, `--map-test test-artifacts/daily-backup-map-final`, `--slideshow-test test-artifacts/daily-backup-slideshow-final`은 exit 0이었다. 설정 미지정 무쓰기·재읽기·해제·윤일 다음 날·DB 분리·기존 해시 보존·손상/연결 해제·반복 재시도 방지·재설정·닫기 대기를 확인했고 마지막 화면을 시각 검사했다. 실제 사용자 설정은 변경하지 않았다.
