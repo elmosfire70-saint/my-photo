@@ -152,6 +152,9 @@ internal static class SelfTest
         var sourceHash = SHA256.HashData(File.ReadAllBytes(database));
         var backup = Path.Combine(output, "backup.sqlite");
         Catalog.Backup(database, backup);
+        var summary = Catalog.Inspect(backup);
+        Check(summary.Count == Catalog.List(database).Count && summary.Roots.Count == 2 && summary.First is not null,
+            "recovery summary reads all folders and dates");
         Check(Catalog.List(database).SequenceEqual(Catalog.List(backup)), "backup reopens with identical catalog rows");
         Check(sourceHash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(database))), "backup does not modify source database");
         var backupHash = SHA256.HashData(File.ReadAllBytes(backup));
@@ -172,6 +175,7 @@ internal static class SelfTest
             command.CommandText = "CREATE TABLE invalid_fixture(value INTEGER CHECK(value>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO invalid_fixture VALUES(-1);";
             command.ExecuteNonQuery();
         }
+        Expect<IOException>(() => Catalog.Inspect(inconsistent), "unexpected schema rejected");
         Expect<IOException>(() => Catalog.Backup(inconsistent, failed), "integrity failure prevents publication");
         Check(!File.Exists(failed) && !Directory.GetFiles(output, ".photo-backup-*").Any(), "integrity failure cleans owned temporary files");
         using (var writer = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Pooling = false }.ToString()))
@@ -184,6 +188,7 @@ internal static class SelfTest
             Check(new FileInfo(database + "-wal").Length > 0, "committed changes remain in WAL during backup");
             var walBackup = Path.Combine(output, "wal-backup.sqlite");
             Catalog.Backup(database, walBackup);
+            Check(Catalog.Inspect(walBackup).Count == summary.Count, "WAL snapshot passes restore inspection");
             Check(Catalog.List(walBackup).All(row => row.Offset == "+01:23"), "backup includes committed WAL changes");
         }
     }

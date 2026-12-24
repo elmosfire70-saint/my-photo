@@ -16,10 +16,18 @@ internal static class Program
             return 1;
         }
         var testing = args.Length > 0;
+        if (testing)
+        {
+            var output = Path.GetFullPath(args[1]);
+            if (!output.StartsWith(Path.GetFullPath("test-artifacts") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || Directory.Exists(output) || File.Exists(output)) return 1;
+            for (var parent = Directory.GetParent(output); parent is not null; parent = parent.Parent)
+                if (parent.Exists && parent.Attributes.HasFlag(FileAttributes.ReparsePoint)) return 1;
+        }
         var database = testing ? Path.Combine(Path.GetFullPath(args[1]), "catalog.sqlite")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MyPhoto", "catalog.sqlite");
         var app = new Application();
-        var window = new MainWindow(database, onlineMaps: !testing);
+        var window = new MainWindow(database, onlineMaps: !testing, checkStartup: !testing);
         var result = 0;
         if (testing)
         {

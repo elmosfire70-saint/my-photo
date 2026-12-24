@@ -165,9 +165,63 @@ internal static class UiSmokeTest
         Check(window.Status.Text.StartsWith("DB 백업 실패") && window.ChooseDatabase.IsEnabled
             && backupHash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(backup))), "UI backup failure preserves file and restores controls");
         await CheckDailyBackupAsync(window, output);
+        await CheckRecoveryAsync(window, output, backup);
         Check(hashes.All(pair => pair.Value.SequenceEqual(SHA256.HashData(File.ReadAllBytes(pair.Key)))), "all synthetic originals unchanged");
         File.WriteAllText(Path.Combine(output, "result.txt"), "PASS: WPF smoke test, 205 synthetic inputs; originals unchanged.");
         Console.WriteLine("PASS: WPF smoke test completed");
+    }
+
+    private static async Task CheckRecoveryAsync(MainWindow window, string output, string backup)
+    {
+        var current = Path.Combine(output, "catalog.sqlite");
+        var state = new Recovery(output);
+        var hash = SHA256.HashData(File.ReadAllBytes(current));
+        var backupHash = SHA256.HashData(File.ReadAllBytes(backup));
+        var broken = Path.Combine(output, "bad.sqlite");
+        File.WriteAllText(broken, "invalid");
+        await window.RestoreAsync(broken, false, _ => true);
+        Check(window.Status.Text.Contains("전환 실패") && state.Read() is null, "invalid restore rejected");
+        await window.RestoreAsync(backup, false, _ => false);
+        Check(window.Status.Text.Contains("취소") && state.Read() is null
+            && Directory.GetFiles(output, "restored-*").Length == 0, "cancel keeps current DB");
+        using (File.Open(Path.Combine(output, "recovery.json.lock"), FileMode.Open, FileAccess.Write, FileShare.None))
+        {
+            await window.RestoreAsync(backup, false, _ => true);
+            Check(state.Read() is null && window.Status.Text.Contains("전환 실패"), "concurrent restore refused");
+        }
+        var restore = window.RestoreAsync(backup, false, message => message.Contains("205건"));
+        Check(!window.ChooseFolder.IsEnabled, "restore blocks folder changes");
+        await restore;
+        var saved = state.Read() ?? throw new Exception(window.Status.Text);
+        Check(saved.Previous == current && saved.Active != backup && saved.Active != current
+            && window.PhotoList.Items.Count == 200 && window.UndoRestore.IsEnabled, "approved copy active without rescan");
+        Check(Catalog.List(saved.Active).SequenceEqual(Catalog.List(backup)), "restored metadata matches backup");
+        using (File.Open(Path.Combine(output, "recovery.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            await window.RestoreAsync(backup, false, _ => true);
+            Check(window.Status.Text.Contains("전환 실패") && state.Read() == saved
+                && Directory.GetFiles(output, "restored-*.sqlite").Length == 1
+                && Directory.GetFiles(output, "recovery.json.*.tmp").Length == 0, "failed publication preserves active DB and cleans candidate");
+        }
+        await window.OpenStartupAsync();
+        Check(window.PhotoList.Items.Count == 200 && window.Status.Text.Contains(saved.Active), "startup reads restored DB");
+        var parked = saved.Active + ".offline";
+        File.Move(saved.Active, parked);
+        await window.OpenStartupAsync();
+        Check(!window.ChooseFolder.IsEnabled && !File.Exists(saved.Active) && window.UndoRestore.IsEnabled,
+            "missing DB not silently recreated");
+        File.Copy(broken, saved.Active);
+        await window.OpenStartupAsync();
+        Check(!window.ChooseFolder.IsEnabled && window.Status.Text.Contains("검증 실패")
+            && File.ReadAllText(saved.Active) == "invalid", "damaged startup DB isolated");
+        File.Move(saved.Active, saved.Active + ".damaged");
+        File.Move(parked, saved.Active);
+        await window.RestoreAsync(current, true, _ => true);
+        Check(state.Read()?.Active == current && window.PhotoList.Items.Count == 200, "rollback restores previous path");
+        Check(hash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(current)))
+            && backupHash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(backup))), "restore preserves DB and backup hashes");
+        await IdleAsync(window);
+        Capture(window, Path.Combine(output, "recovery.png"));
     }
 
     private static async Task CheckDailyBackupAsync(MainWindow window, string output)

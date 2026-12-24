@@ -31,7 +31,8 @@
         <Button x:Name="Rescan" Content="다시 수집" Click="Rescan_Click" IsEnabled="False"/>
         <Button x:Name="CancelScan" Content="수집 취소" Click="CancelScan_Click" IsEnabled="False"/>
         <Button x:Name="BackupDatabase" Content="DB 백업…" Click="BackupDatabase_Click" ToolTip="사진 원본이 아닌 사진함 DB를 새 파일에 백업합니다."/>
-        <TextBlock Text="원본 유지" VerticalAlignment="Center" Foreground="#50627A"/>
+        <Button x:Name="RestoreButton" Content="DB 복원…" Padding="7,6" Click="Restore_Click"/>
+        <Button x:Name="UndoRestore" Content="이전 DB" Padding="7,6" Click="Undo_Click" IsEnabled="False"/>
       </StackPanel>
       <StackPanel x:Name="Filters" Orientation="Horizontal">
         <Label Content="시작일" Target="{Binding ElementName=FromDate}"/>
@@ -47,8 +48,12 @@
         <TextBlock x:Name="DailyStatus" Text="자동 백업 꺼짐" Width="330" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="11"/>
       </StackPanel>
     </StackPanel>
-    <TextBlock x:Name="FolderLabel" Grid.Row="2" Text="사진 폴더를 선택하세요. 자동 검색하거나 원본을 수정하지 않습니다."
-               TextTrimming="CharacterEllipsis" MaxWidth="620" HorizontalAlignment="Left" Margin="0,0,0,12" Foreground="#50627A"/>
+    <Grid Grid.Row="2" Width="620" HorizontalAlignment="Left" Margin="0,0,0,12">
+      <TextBlock x:Name="FolderLabel" Text="사진 폴더를 선택하세요. 자동 검색하거나 원본을 수정하지 않습니다."
+                 TextTrimming="CharacterEllipsis" Foreground="#50627A"/>
+      <ComboBox x:Name="RecoveredRoots" Visibility="Collapsed" SelectionChanged="RecoveredRoot_Changed"
+                AutomationProperties.Name="복구한 등록 폴더" ToolTip="재수집 없이 DB에 저장된 폴더를 봅니다."/>
+    </Grid>
     <local:MapPane x:Name="MapPanel" Grid.Row="0" Grid.RowSpan="3" Height="170" Margin="650,0,100,10" VerticalAlignment="Top"/>
     <Grid Grid.Row="3">
       <Grid.ColumnDefinitions><ColumnDefinition Width="410" MinWidth="280"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>

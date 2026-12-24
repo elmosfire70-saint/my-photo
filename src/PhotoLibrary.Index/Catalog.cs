@@ -13,6 +13,13 @@ public sealed record MediaRow(string Root, string RelativePath, string DateText,
 
 public static class Catalog
 {
+    private const string MediaSchema = """
+        CREATE TABLE media(root TEXT COLLATE WINPATH NOT NULL, relative_path TEXT COLLATE WINPATH NOT NULL,
+            length INTEGER NOT NULL, modified_ticks INTEGER NOT NULL, width INTEGER, height INTEGER,
+            date_text TEXT NOT NULL, date_source TEXT NOT NULL, offset_text TEXT,
+            exif_json TEXT NOT NULL, profiles_json TEXT NOT NULL, error TEXT,
+            PRIMARY KEY(root,relative_path))
+        """;
     private const int ApplicationId = 0x50484F54;
     private static readonly HashSet<string> Supported = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".avif", ".heic", ".heif" };
@@ -215,13 +222,50 @@ public static class Catalog
         }
     }
 
+    public sealed record Summary(long Count, string? First, string? Last, List<string> Roots, bool SampleGps);
+
+    public static Summary Inspect(string database)
+    {
+        using var connection = Open(Path.GetFullPath(database), create: false);
+        using var schema = Command(connection, "SELECT sql FROM sqlite_schema WHERE name='media' AND type='table'");
+        static string Normalize(string sql) => string.Join(" ", sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        using var extras = Command(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('media','sqlite_stat1','sqlite_stat4'))");
+        if (schema.ExecuteScalar() is not string definition || Normalize(definition) != Normalize(MediaSchema)
+            || Convert.ToInt64(extras.ExecuteScalar()) != 0)
+            throw new IOException("사진함 테이블 구조가 일치하지 않습니다.");
+        using var totals = Command(connection, "SELECT COUNT(*),MIN(date_text),MAX(date_text) FROM media");
+        using var row = totals.ExecuteReader();
+        row.Read();
+        var count = row.GetInt64(0);
+        var roots = new List<string>();
+        using var folders = Command(connection, "SELECT DISTINCT root FROM media ORDER BY root");
+        using var reader = folders.ExecuteReader();
+        while (reader.Read())
+        {
+            var root = reader.GetString(0);
+            if (!Path.IsPathFullyQualified(root)) throw new IOException("잘못된 등록 폴더입니다.");
+            roots.Add(root);
+        }
+        if (count == 0) return new(0, null, null, roots, false);
+        using var invalid = Command(connection, """
+            SELECT 1 FROM media WHERE length(date_text) <> 27
+              OR strftime('%Y-%m-%dT%H:%M:%S',substr(date_text,1,19)) IS NOT substr(date_text,1,19)
+              OR substr(date_text,1,4)='0000' LIMIT 1
+            """);
+        if (invalid.ExecuteScalar() is not null) throw new IOException("잘못된 사진 날짜입니다.");
+        using var sample = Command(connection, "SELECT exif_json FROM media ORDER BY date_text DESC LIMIT 1");
+        var gps = GpsMetadata.Read((string)sample.ExecuteScalar()!);
+        if (gps.Error == "GPS_INVALID_JSON") throw new IOException("대표 사진의 태그를 읽을 수 없습니다.");
+        return new(count, row.GetString(1)[..10], row.GetString(2)[..10], roots, gps.Coordinates is not null);
+    }
+
     public static void Verify(string database)
     {
         // 읽기 전용 핸들은 CHECK 위반을 놓칠 수 있어 RW 핸들에 query_only를 적용합니다.
         using var connection = Open(Path.GetFullPath(database), create: false, verify: true);
         using var check = Command(connection, "PRAGMA query_only=ON; PRAGMA integrity_check");
         if (!string.Equals(check.ExecuteScalar() as string, "ok", StringComparison.Ordinal))
-            throw new IOException("DB 무결성 검사에 실패했습니다. 백업을 완료하지 않았습니다.");
+            throw new IOException("DB 무결성 검사에 실패했습니다.");
     }
 
     private static SqliteConnection Open(string path, bool create, bool verify = false)
@@ -251,11 +295,7 @@ public static class Catalog
                     BEGIN;
                     PRAGMA application_id={ApplicationId};
                     PRAGMA user_version=1;
-                    CREATE TABLE media(root TEXT COLLATE WINPATH NOT NULL, relative_path TEXT COLLATE WINPATH NOT NULL,
-                        length INTEGER NOT NULL, modified_ticks INTEGER NOT NULL, width INTEGER, height INTEGER,
-                        date_text TEXT NOT NULL, date_source TEXT NOT NULL, offset_text TEXT,
-                        exif_json TEXT NOT NULL, profiles_json TEXT NOT NULL, error TEXT,
-                        PRIMARY KEY(root,relative_path));
+                    {MediaSchema};
                     CREATE INDEX media_date ON media(date_text);
                     COMMIT;
                     """);

@@ -32,7 +32,10 @@ public partial class MainWindow : Window
     private bool _backingUp;
     private readonly DailyBackup _daily;
     private readonly DispatcherTimer _dailyTimer = new() { Interval = TimeSpan.FromMinutes(1) };
-    private (string Database, DateOnly Day)? _dailyAttempt;
+    private readonly Dictionary<string, (DateOnly Day, string Message)> _dailyResults = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Recovery _recovery;
+    private string? _previous;
+    private bool _unavailable;
     private bool _updatingTimeline;
     private string? _timelineKey = "all";
     private sealed record TimelineChoice(string Key, DateTime? From, DateTime? To);
@@ -42,13 +45,14 @@ public partial class MainWindow : Window
     internal Task QueryTask => _queryTask;
     private Task _queryTask = Task.CompletedTask;
 
-    public MainWindow(string database, bool onlineMaps = false, string? backupSettings = null)
+    public MainWindow(string database, bool onlineMaps = false, string? backupSettings = null, bool checkStartup = false)
     {
         InitializeComponent();
         MapPanel.Configure(onlineMaps);
         _database = Path.GetFullPath(database);
         _daily = new DailyBackup(backupSettings ?? Path.Combine(Path.GetDirectoryName(_database)!, "backup-settings.json"));
-        Loaded += async (_, _) => { _dailyTimer.Start(); await RunDailyBackupAsync(); };
+        _recovery = new Recovery(Path.GetDirectoryName(_database)!);
+        Loaded += async (_, _) => { if (checkStartup) await OpenStartupAsync(); _dailyTimer.Start(); await RunDailyBackupAsync(); };
         _dailyTimer.Tick += async (_, _) => await RunDailyBackupAsync();
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _timer.Tick += async (_, _) => { if (_queryTask.IsCompleted) await RefreshRowsAsync(); };
@@ -68,9 +72,10 @@ public partial class MainWindow : Window
         if (picker.ShowDialog(this) == true)
         {
             _database = Path.GetFullPath(picker.FileName);
-            Status.Text = "DB 위치를 선택했습니다. 폴더를 선택하거나 다시 수집하세요.";
-            PhotoList.ItemsSource = null;
-            ResetTimeline();
+            _unavailable = false;
+            ClearCatalog();
+            ChooseFolder.IsEnabled = BackupDatabase.IsEnabled = true;
+            Status.Text = "이번 실행의 DB 위치를 선택했습니다. 폴더를 선택하세요.";
             await RunDailyBackupAsync();
         }
     }
@@ -85,14 +90,14 @@ public partial class MainWindow : Window
     internal async Task SetDailyFolderAsync(string? folder)
     {
         if (_backingUp || _scan is not null) return;
-        try { _daily.SetFolder(folder); _dailyAttempt = null; await RunDailyBackupAsync(); }
+        try { _daily.SetFolder(folder); _dailyResults.Clear(); await RunDailyBackupAsync(); }
         catch (Exception exception) { DailyStatus.Text = "자동 백업 설정 실패 · " + exception.Message; }
         DailyStatus.ToolTip = DailyStatus.Text;
     }
 
     internal async Task RunDailyBackupAsync(DateOnly? date = null)
     {
-        if (_closed || _backingUp || _scan is not null) return;
+        if (_closed || _unavailable || _backingUp || _scan is not null) return;
         try
         {
             if (_daily.Folder() is null) { DailyStatus.Text = "자동 백업 꺼짐 · 폴더를 지정하세요."; DailyStatus.ToolTip = DailyStatus.Text; return; }
@@ -100,9 +105,9 @@ public partial class MainWindow : Window
         catch (Exception exception) { DailyStatus.Text = "자동 백업 설정 실패 · " + exception.Message; DailyStatus.ToolTip = DailyStatus.Text; return; }
         var database = _database;
         var day = date ?? DateOnly.FromDateTime(DateTime.Now);
-        if (_dailyAttempt == (database, day)) return;
+        if (_dailyResults.TryGetValue(database, out var saved) && saved.Day == day)
+        { DailyStatus.Text = saved.Message; DailyStatus.ToolTip = saved.Message; return; }
         if (!File.Exists(database)) { DailyStatus.Text = "자동 백업 대기 · 수집한 DB가 없습니다."; return; }
-        _dailyAttempt = (database, day);
         _backingUp = true;
         ChooseFolder.IsEnabled = ChooseDatabase.IsEnabled = Rescan.IsEnabled = BackupDatabase.IsEnabled = DailyFolder.IsEnabled = DisableDaily.IsEnabled = false;
         DailyStatus.Text = "자동 백업 확인 중…";
@@ -110,6 +115,7 @@ public partial class MainWindow : Window
         catch (Exception exception) { DailyStatus.Text = "자동 백업 실패 · " + exception.Message; }
         finally
         {
+            _dailyResults[database] = (day, DailyStatus.Text);
             _backingUp = false;
             ChooseFolder.IsEnabled = ChooseDatabase.IsEnabled = Rescan.IsEnabled = BackupDatabase.IsEnabled = DailyFolder.IsEnabled = DisableDaily.IsEnabled = true;
             DailyStatus.ToolTip = DailyStatus.Text;
@@ -146,7 +152,8 @@ public partial class MainWindow : Window
 
     internal async Task ScanFolderAsync(string root)
     {
-        if (_scan is not null || _backingUp) return;
+        if (_scan is not null || _backingUp || _unavailable) return;
+        RecoveredRoots.Visibility = Visibility.Collapsed;
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         _offset = 0;
         PhotoList.ItemsSource = null;
@@ -393,7 +400,7 @@ public partial class MainWindow : Window
 
     internal SlideshowWindow? CreateSlideshow(bool autoPlay)
     {
-        if (_scan is not null || !_queryTask.IsCompleted || _root is null || !File.Exists(_database))
+        if (_backingUp || _scan is not null || !_queryTask.IsCompleted || _root is null || !File.Exists(_database))
         { Status.Text = "사진 폴더 수집을 완료한 뒤 실행하세요."; return null; }
         if (!SlideshowWindow.TrySeconds(SlideInterval.Text, out var seconds))
         { Status.Text = "슬라이드쇼 간격은 1~300초의 정수로 입력하세요."; SlideInterval.Focus(); return null; }
@@ -420,7 +427,7 @@ public partial class MainWindow : Window
     }
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (_backingUp) { e.Cancel = true; Status.Text = "DB 백업이 끝난 뒤 종료하세요."; return; }
+        if (_backingUp) { e.Cancel = true; Status.Text = "DB 작업이 끝난 뒤 종료하세요."; return; }
         if (_scan is not null) { e.Cancel = true; _closeAfterScan = true; _scan.Cancel(); Status.Text = "저장된 항목을 보존하고 종료하는 중…"; }
         else { _closed = true; _previewVersion++; _timer.Stop(); _dailyTimer.Stop(); MapPanel.Dispose(); VideoPanel.Dispose(); }
     }

@@ -1,5 +1,11 @@
 # 결정 기록
 
+## DB 복원
+
+Release 빌드 0경고·0오류. Index --self-test test-artifacts/restore-catalog-02, Desktop --smoke-test test-artifacts/fast-smoke-restore-02, --slideshow-test test-artifacts/fast-slideshow-restore-02 모두 exit 0. WAL 스냅샷, 스키마 거부, 205건 승인/취소, 경합 잠금, 설정 교체 실패, 시작 경로 재읽기, 파일 분리·손상과 복귀, 원본·DB·백업 해시를 확인했다. 승인 응답은 시험에서 주입했다. 실제 시스템 종료·디스크 고갈과 별도 프로세스 동시 실행은 미검증이다.
+
+활성 파일을 교체하지 않는다. 기존 SQLite 백업 경로로 별도 스냅샷을 만들고 새 파일을 읽어본 뒤 승인 시 로컬 시작 설정만 교체한다. 손상된 현재 DB의 백업 성공을 복원 조건으로 삼지 않는다.
+
 ## 전체 화면 선택 진단
 
 합성 폴더의 두 번째 페이지에서 선택과 전체 화면의 상대 경로가 일치해야 한다. 실제 사용자 자료는 사용하지 않는다.
