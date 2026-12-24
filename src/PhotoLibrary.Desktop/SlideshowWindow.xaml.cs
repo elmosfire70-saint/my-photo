@@ -26,7 +26,7 @@ public partial class SlideshowWindow : Window
     internal Task DisplayTask { get; private set; } = Task.CompletedTask;
 
     internal SlideshowWindow(string database, string root, DateOnly? from, DateOnly? to,
-        int position, int seconds, bool autoPlay)
+        int position, int seconds, bool autoPlay, string? firstPhoto = null)
     {
         InitializeComponent();
         _database = database; _root = root; _from = from; _to = to; _position = position;
@@ -35,7 +35,7 @@ public partial class SlideshowWindow : Window
         _timer.Interval = TimeSpan.FromSeconds(seconds);
         SetPlaying(autoPlay);
         _timer.Tick += (_, _) => DisplayTask = NavigateAsync(_position + 1, 1, automatic: true);
-        Loaded += (_, _) => DisplayTask = NavigateAsync(position, 1);
+        Loaded += (_, _) => DisplayTask = NavigateAsync(position, 1, requiredPhoto: firstPhoto);
         Closed += (_, _) =>
         {
             _closed = true;
@@ -97,7 +97,7 @@ public partial class SlideshowWindow : Window
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private async Task<Frame?> PrepareAsync(int target, int direction, CancellationToken token)
+    private async Task<Frame?> PrepareAsync(int target, int direction, CancellationToken token, string? requiredPhoto = null)
     {
         await _reader.WaitAsync(token);
         try
@@ -116,6 +116,7 @@ public partial class SlideshowWindow : Window
                     var index = target - offset;
                     if (index >= _page.Count) break;
                     var row = _page[index];
+                    if (requiredPhoto is not null && row.RelativePath != requiredPhoto) return null;
                     if (row.Error is null && !Catalog.IsVideo(row.RelativePath))
                     {
                         try
@@ -130,6 +131,7 @@ public partial class SlideshowWindow : Window
                         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ImageMagick.MagickException)
                         { /* 읽기 실패한 파일만 건너뛴다. */ }
                     }
+                    if (requiredPhoto is not null) return null;
                     target += direction;
                 }
                 return null;
@@ -138,7 +140,7 @@ public partial class SlideshowWindow : Window
         finally { _reader.Release(); }
     }
 
-    private async Task NavigateAsync(int target, int direction, bool automatic = false)
+    private async Task NavigateAsync(int target, int direction, bool automatic = false, string? requiredPhoto = null)
     {
         if (_busy || _closed) return;
         _busy = true;
@@ -150,7 +152,7 @@ public partial class SlideshowWindow : Window
         if (pending?.IsCompletedSuccessfully != true) Hint.Text = "사진 불러오는 중…";
         try
         {
-            var frame = await (pending ?? PrepareAsync(target, direction, _lifetime.Token));
+            var frame = await (pending ?? PrepareAsync(target, direction, _lifetime.Token, requiredPhoto));
             if (_closed || automatic && generation != _generation) return;
             if (pending is not null && frame is not null && !await Task.Run(() => Unchanged(frame)))
             {
@@ -160,6 +162,13 @@ public partial class SlideshowWindow : Window
             if (_closed || automatic && generation != _generation) return;
             if (frame is null)
             {
+                if (requiredPhoto is not null)
+                {
+                    SetPlaying(false);
+                    PlayPause.IsEnabled = false;
+                    Hint.Text = "선택한 사진을 열 수 없습니다. Esc로 돌아가 목록과 원본을 확인하세요.";
+                    return;
+                }
                 _atEnd = direction > 0;
                 SetPlaying(false);
                 Hint.Text = Current is null ? "표시할 사진이 없습니다. 동영상/오류/읽기 실패 항목은 제외합니다."
@@ -193,6 +202,7 @@ public partial class SlideshowWindow : Window
     private void Next_Click(object sender, RoutedEventArgs e) => DisplayTask = NavigateAsync(_position + 1, 1);
     private void PlayPause_Click(object sender, RoutedEventArgs e)
     {
+        if (!PlayPause.IsEnabled) return;
         SetPlaying(!IsPlaying);
         if (IsPlaying && !_busy && (_atEnd || Current is null)) DisplayTask = NavigateAsync(0, 1);
     }

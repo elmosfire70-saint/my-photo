@@ -53,6 +53,39 @@ internal static class SlideshowSmokeTest
         await Task.Run(() => Catalog.Scan(foreign, Path.Combine(output, "catalog.sqlite")));
         window.FromDate.SelectedDate = window.ToDate.SelectedDate = new DateTime(2024, 1, 1);
         Click(window.ApplyFilter); await window.QueryTask;
+        Click(window.NextPage); await window.QueryTask;
+        window.PhotoList.SelectedItem = window.PhotoList.Items.Cast<PhotoItem>().Single(item => item.Record.RelativePath == "200.png");
+        await window.PreviewTask;
+        async Task<bool> OpensSelectedAsync(string scenario, bool unavailable = false)
+        {
+            var pageTwo = window.CreateSlideshow(false) ?? throw new Exception("page two fullscreen not created");
+            pageTwo.Show();
+            try
+            {
+                await ReadyAsync(pageTwo);
+                Console.WriteLine($"{scenario}: selected 200.png, opened {pageTwo.Current?.RelativePath ?? "none"}");
+                return unavailable ? pageTwo.Photo.Source is null && pageTwo.Hint.Text.Contains("선택한 사진")
+                    : pageTwo.Current?.RelativePath == "200.png";
+            }
+            finally { pageTwo.Close(); }
+        }
+        Check(await OpensSelectedAsync("page two"), "normal selection");
+        window.PhotoList.Items.SortDescriptions.Add(new System.ComponentModel.SortDescription(
+            nameof(PhotoItem.StateLabel), System.ComponentModel.ListSortDirection.Descending));
+        var sorted = await OpensSelectedAsync("sorted");
+        window.PhotoList.Items.SortDescriptions.Clear();
+        var chosen = Path.Combine(root, "200.png");
+        var held = Path.Combine(output, "unavailable.png");
+        File.Move(chosen, held);
+        bool missingSelection;
+        try { missingSelection = await OpensSelectedAsync("unavailable", true); }
+        finally { File.Move(held, chosen); }
+        window.FromDate.SelectedDate = new DateTime(2025, 1, 1);
+        Click(window.ApplyFilter); await window.QueryTask;
+        var rejected = await OpensSelectedAsync("rejected filter");
+        Check(sorted && missingSelection && rejected, "fullscreen never substitutes another photo");
+        window.FromDate.SelectedDate = new DateTime(2024, 1, 1);
+        Click(window.ApplyFilter); await window.QueryTask;
         window.PhotoList.SelectedItem = window.PhotoList.Items.Cast<PhotoItem>().Single(item => item.Record.RelativePath == "198.png");
         await window.PreviewTask;
         window.Zoom.Value = 321;

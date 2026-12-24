@@ -23,7 +23,7 @@ public partial class MainWindow : Window
     private const int PageSize = 200;
     private string _database;
     private string? _root;
-    private int _offset, _previewVersion, _queryVersion;
+    private int _offset, _listedOffset, _previewVersion, _queryVersion;
     private DateOnly? _listedFrom, _listedTo;
     private CancellationTokenSource? _scan;
     private readonly DispatcherTimer _timer;
@@ -203,7 +203,7 @@ public partial class MainWindow : Window
             // 타임라인은 기간/페이지와 무관하므로 오래된 목록 요청에서도 같은 루트의 집계는 반영합니다.
             if (result.Months is not null) RenderTimeline(result.Months);
             if (version != _queryVersion || offset != _offset) return;
-            _listedFrom = from; _listedTo = to;
+            _listedFrom = from; _listedTo = to; _listedOffset = offset;
             var rows = result.Rows;
             var selected = (PhotoList.SelectedItem as PhotoItem)?.Record.RelativePath;
             var items = rows.Take(PageSize).Select(row => new PhotoItem(row)).ToList();
@@ -216,7 +216,12 @@ public partial class MainWindow : Window
             PreviousPage.IsEnabled = offset > 0;
             PageLabel.Text = $"{offset / PageSize + 1}쪽 · {items.Count}건";
         }
-        catch (Exception exception) { if (!_closed) Status.Text = "목록 조회 실패 · " + exception.Message; }
+        catch (Exception exception)
+        {
+            if (_closed || version != _queryVersion || root != _root || database != _database) return;
+            _offset = _listedOffset;
+            Status.Text = "목록 조회 실패 · " + exception.Message;
+        }
     }
 
     private async void Rescan_Click(object sender, RoutedEventArgs e) { if (_root is not null) await ScanFolderAsync(_root); }
@@ -396,8 +401,20 @@ public partial class MainWindow : Window
         { Status.Text = "정상 사진을 선택한 뒤 전체 화면을 여세요."; return null; }
         if (!autoPlay && PhotoList.SelectedItem is PhotoItem selected && Catalog.IsVideo(selected.Record.RelativePath))
         { Status.Text = "사진 전체 화면에서는 동영상을 재생하지 않습니다."; return null; }
+        // 화면 정렬 순번 대신 마지막으로 조회한 페이지의 DB 순번과 파일 경로를 사용한다.
+        var position = 0;
+        string? firstPhoto = null;
+        if (PhotoList.SelectedItem is PhotoItem item)
+        {
+            var index = (PhotoList.ItemsSource as IList<PhotoItem>)?.IndexOf(item) ?? -1;
+            if (index < 0)
+            { Status.Text = "목록을 새로 조회한 뒤 사진을 다시 선택하세요."; return null; }
+            position = _listedOffset + index;
+            if (item.Record.Error is null && !Catalog.IsVideo(item.Record.RelativePath))
+                firstPhoto = item.Record.RelativePath;
+        }
         var show = new SlideshowWindow(_database, _root, _listedFrom, _listedTo,
-            PhotoList.SelectedIndex < 0 ? 0 : _offset + PhotoList.SelectedIndex, seconds, autoPlay) { Owner = this };
+            position, seconds, autoPlay, firstPhoto) { Owner = this };
         show.Closed += (_, _) => SlideInterval.Text = show.IntervalSeconds.ToString(CultureInfo.InvariantCulture);
         return show;
     }
