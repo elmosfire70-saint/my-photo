@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using PhotoLibrary.Index;
 
@@ -33,78 +34,157 @@ public partial class SlideshowWindow : Window
         IntervalInput.Text = seconds.ToString(CultureInfo.InvariantCulture);
         _timer.Interval = TimeSpan.FromSeconds(seconds);
         SetPlaying(autoPlay);
-        _timer.Tick += (_, _) => DisplayTask = NavigateAsync(_position + 1, 1);
+        _timer.Tick += (_, _) => DisplayTask = NavigateAsync(_position + 1, 1, automatic: true);
         Loaded += (_, _) => DisplayTask = NavigateAsync(position, 1);
-        Closed += (_, _) => { _closed = true; SetPlaying(false); Photo.Source = null; };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            SetPlaying(false);
+            _lifetime.Cancel();
+            _lifetime.Dispose();
+            Photo.Source = null;
+        };
     }
 
     internal static bool TrySeconds(string text, out int seconds) =>
         int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out seconds) && seconds is >= 1 and <= 300;
 
+    private sealed record Frame(int Position, MediaRow Row, BitmapSource Bitmap, long Length, DateTime Modified);
+    private readonly SemaphoreSlim _reader = new(1);
+    private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _ahead;
+    private Task<Frame?>? _next;
+    private int _generation;
+    internal bool HasPreparedPhoto => _next is { IsCompletedSuccessfully: true, Result: not null };
+
+    private void CancelAhead()
+    {
+        _generation++;
+        _ahead?.Cancel();
+        _ahead?.Dispose();
+        _ahead = null;
+        _next = null;
+    }
+
     private void SetPlaying(bool playing)
     {
         IsPlaying = playing;
         _timer.Stop();
+        CancelAhead();
         PlayPause.Content = playing ? "일시정지 (Space)" : "재생 (Space)";
-        if (playing && !_busy && !_closed && Current is not null) _timer.Start();
+        Schedule();
     }
 
-    private async Task NavigateAsync(int target, int direction)
+    private void Schedule()
+    {
+        if (!IsPlaying || _busy || _closed || _atEnd || Current is null) return;
+        _timer.Start();
+        _ahead = new CancellationTokenSource();
+        _next = PrepareAsync(_position + 1, 1, _ahead.Token);
+        // 사용자가 방향을 바꿔 결과를 버려도 작업 예외는 관찰한다.
+        _ = _next.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+    }
+
+    private static FileInfo Inspect(MediaRow row) => new(Catalog.ResolveMediaPath(row.Root, row.RelativePath));
+
+    private static bool Unchanged(Frame frame)
+    {
+        try
+        {
+            var file = Inspect(frame.Row);
+            return file.Length == frame.Length && file.LastWriteTimeUtc == frame.Modified;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private async Task<Frame?> PrepareAsync(int target, int direction, CancellationToken token)
+    {
+        await _reader.WaitAsync(token);
+        try
+        {
+            return await Task.Run(() =>
+            {
+                while (target >= 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var offset = target / PageSize * PageSize;
+                    if (offset != _pageOffset)
+                    {
+                        _page = Catalog.List(_database, _from, _to, PageSize, _root, offset);
+                        _pageOffset = offset;
+                    }
+                    var index = target - offset;
+                    if (index >= _page.Count) break;
+                    var row = _page[index];
+                    if (row.Error is null && !Catalog.IsVideo(row.RelativePath))
+                    {
+                        try
+                        {
+                            token.ThrowIfCancellationRequested();
+                            var file = Inspect(row);
+                            var length = file.Length;
+                            var modified = file.LastWriteTimeUtc;
+                            var bitmap = PreviewLoader.Load(row.Root, row.RelativePath);
+                            return new Frame(target, row, bitmap, length, modified);
+                        }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ImageMagick.MagickException)
+                        { /* 읽기 실패한 파일만 건너뛴다. */ }
+                    }
+                    target += direction;
+                }
+                return null;
+            }, token);
+        }
+        finally { _reader.Release(); }
+    }
+
+    private async Task NavigateAsync(int target, int direction, bool automatic = false)
     {
         if (_busy || _closed) return;
         _busy = true;
         _timer.Stop();
         Previous.IsEnabled = Next.IsEnabled = false;
-        var skipped = 0;
-        Hint.Text = "사진 불러오는 중…";
+        var pending = direction == 1 && target == _position + 1 ? _next : null;
+        if (pending is null) CancelAhead();
+        var generation = _generation;
+        if (pending?.IsCompletedSuccessfully != true) Hint.Text = "사진 불러오는 중…";
         try
         {
-            while (target >= 0 && !_closed)
+            var frame = await (pending ?? PrepareAsync(target, direction, _lifetime.Token));
+            if (_closed || automatic && generation != _generation) return;
+            if (pending is not null && frame is not null && !await Task.Run(() => Unchanged(frame)))
             {
-                var offset = target / PageSize * PageSize;
-                if (offset != _pageOffset)
-                {
-                    // ponytail: 기존 OFFSET 조회를 재사용합니다. 대규모 뒤쪽 탐색은 키셋 조회로 보완합니다.
-                    _page = await Task.Run(() => Catalog.List(_database, _from, _to, PageSize, _root, offset));
-                    _pageOffset = offset;
-                }
-                if (_closed) return;
-                var index = target - _pageOffset;
-                if (index >= _page.Count) break;
-                var row = _page[index];
-                if (row.Error is not null || Catalog.IsVideo(row.RelativePath)) { skipped++; target += direction; continue; }
-                try
-                {
-                    var bitmap = await Task.Run(() => PreviewLoader.Load(row.Root, row.RelativePath));
-                    if (_closed) return;
-                    Current = row;
-                    _position = target;
-                    _atEnd = false;
-                    Photo.Source = bitmap;
-                    Caption.Text = row.RelativePath;
-                    Hint.Text = $"화면 맞춤 · 미리보기 긴 변 최대 2400px · {IntervalSeconds}초 간격 · Esc 복귀"
-                        + (skipped > 0 ? $" · {skipped}개 동영상/오류/읽기 실패 건너뜀" : "");
-                    return;
-                }
-                catch (Exception exception) when (!_closed && exception is IOException or UnauthorizedAccessException or ImageMagick.MagickException)
-                { skipped++; target += direction; }
+                if (_closed || automatic && generation != _generation) return;
+                frame = await PrepareAsync(frame.Position, direction, _lifetime.Token);
             }
-            if (!_closed)
+            if (_closed || automatic && generation != _generation) return;
+            if (frame is null)
             {
                 _atEnd = direction > 0;
                 SetPlaying(false);
                 Hint.Text = Current is null ? "표시할 사진이 없습니다. 동영상/오류/읽기 실패 항목은 제외합니다."
                     : _atEnd ? "마지막 사진입니다. 다시 재생하면 처음부터 시작합니다." : "첫 번째 사진입니다.";
+                return;
             }
+            Current = frame.Row;
+            _position = frame.Position;
+            _atEnd = false;
+            Photo.Source = frame.Bitmap;
+            Caption.Text = frame.Row.RelativePath;
+            var skipped = Math.Abs(frame.Position - target);
+            Hint.Text = $"화면 맞춤 · 미리보기 긴 변 최대 2400px · {IntervalSeconds}초 간격 · Esc 복귀"
+                + (skipped > 0 ? $" · {skipped}개 동영상/오류/읽기 실패 건너뜀" : "");
         }
-        catch (Exception exception) { if (!_closed) { SetPlaying(false); Hint.Text = "사진 조회 실패 · " + exception.Message; } }
+        catch (OperationCanceledException) when (_closed || generation != _generation) { }
+        catch (Exception exception) { if (!_closed && generation == _generation) { SetPlaying(false); Hint.Text = "사진 조회 실패 · " + exception.Message; } }
         finally
         {
+            CancelAhead();
             _busy = false;
             if (!_closed)
             {
                 Previous.IsEnabled = Next.IsEnabled = Current is not null;
-                if (IsPlaying && Current is not null) _timer.Start();
+                Schedule();
             }
         }
     }

@@ -1,5 +1,6 @@
 // 원본을 수정하거나 잠금을 남기지 않고 크기가 제한된 첫 프레임 미리보기를 만듭니다.
 using System.IO;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ImageMagick;
 using PhotoLibrary.Index;
@@ -21,7 +22,22 @@ internal static class PreviewLoader
         stream.Position = 0;
         using var image = new MagickImage(stream, new MagickReadSettings { FrameIndex = 0, FrameCount = 1 });
         image.AutoOrient();
+        var direct = image.ColorSpace == ColorSpace.sRGB && !image.HasAlpha && image.GetColorProfile() is null;
         image.Thumbnail(new MagickGeometry(2400, 2400) { Greater = true });
+        if (direct)
+        {
+            using var pixels = image.GetPixels();
+            var bytes = pixels.ToByteArray(PixelMapping.BGRA);
+            if (bytes is not null)
+            {
+                var width = (int)image.Width;
+                var source = BitmapSource.Create(width, (int)image.Height, 96, 96, PixelFormats.Bgra32,
+                    null, bytes, width * 4);
+                source.Freeze();
+                return source;
+            }
+        }
+        // 색 프로필·투명도·다른 색 공간은 기존 변환을 유지한다.
         using var png = new MemoryStream(image.ToByteArray(MagickFormat.Png));
         var bitmap = new BitmapImage();
         bitmap.BeginInit();

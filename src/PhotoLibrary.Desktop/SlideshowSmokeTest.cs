@@ -76,10 +76,14 @@ internal static class SlideshowSmokeTest
             Check(show.Current?.RelativePath == "198.png", "previous crosses page and skips in reverse");
             var missing = Path.Combine(root, "199.png");
             var parked = Path.Combine(output, "temporarily-unavailable.png");
+            Click(show.PlayPause);
+            await WaitAsync(() => show.HasPreparedPhoto);
+            Check(show.Current?.RelativePath == "198.png", "prefetch crosses page without changing current photo");
             File.Move(missing, parked);
             try
             {
                 Click(show.Next); await show.DisplayTask;
+                Click(show.PlayPause);
                 Check(show.Current?.RelativePath == "200.png" && show.Hint.Text.Contains("4개"), "missing file skipped without stopping");
             }
             finally { File.Move(parked, missing); }
@@ -93,6 +97,7 @@ internal static class SlideshowSmokeTest
             show.IntervalInput.Text = "1"; Click(show.ApplyInterval);
             var position = show.Position;
             Key(show, System.Windows.Input.Key.Space);
+            await WaitAsync(() => show.HasPreparedPhoto);
             await WaitAsync(() => show.Position != position);
             Click(show.PlayPause); await show.DisplayTask;
             Check(!show.IsPlaying && show.Current?.RelativePath == "201.png", "real one-second timer advances exactly one photo");

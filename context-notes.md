@@ -1,5 +1,11 @@
 # 결정 기록
 
+## 고속화 구현
+
+기존 2400px 상한과 5천만 픽셀 입력 제한은 유지한다. 다음 사진 준비 중에는 표시 위치를 바꾸지 않고 한 창에서 작업을 직렬화한다. 시험 복사본이 아닌 제품 소스로 다시 측정한다.
+
+제품 소스를 링크한 로컬 test-artifacts/upgrade-probe/Product.csproj의 auto, auto five 검사에서 첫 장 이후 4회씩 Photo.Source 간격 평균 1063.0ms, 5012.2ms였다. 합성 4032×3024 JPEG 기준이며 실제 모니터 출력은 아니다. verify에서 JPEG 기존 2110.9→1119.1ms, 공개 HEIC 448.2→149.2ms 각 1회, BGRA 픽셀 일치. Release 빌드 및 --slideshow-test test-artifacts/fast-slideshow-02, --smoke-test test-artifacts/fast-smoke-02 통과. 장시간·실물 USB·다양한 프로필은 미검증이다.
+
 ## 업그레이드 분석 착수
 
 앱 개선 계획과 슬라이드쇼 지연 조사가 요청 범위다. 이전 검토 기준 178a853과 현재 ade2a84를 사용한다. 사용자 사진/DB에는 접근하지 않고 기존 시험 자산과 별도 합성 자료를 사용한다. 제품 변경·설치·원격 게시 없이 분석 문서만 남긴다.
