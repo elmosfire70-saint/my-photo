@@ -28,10 +28,35 @@ internal static class IphoneSmokeTest
         File.Copy(Path.Combine(root, "example.heic"), Path.Combine(root, "alias.HEIF"));
         File.WriteAllText(Path.Combine(root, "broken.mp4"), "not a video");
         File.WriteAllText(Path.Combine(root, "broken.heic"), "not a photo");
+        var live = File.Exists(Path.Combine(fixtures, "live.heic")) ? "live.heic" : "live.jpg";
+        if (live == "live.heic") File.Copy(Catalog.ResolveMediaPath(fixtures, live), Path.Combine(root, live));
+        else
+        {
+            using var still = new ImageMagick.MagickImage(ImageMagick.MagickColors.Blue, 320, 180);
+            var exif = new ImageMagick.ExifProfile();
+            exif.SetValue(ImageMagick.ExifTag.MakerNote, Convert.FromHexString("4170706C6520694F530000014D4D000100110002000000250000002000000000")
+                .Concat("12345678-1234-4321-abcd-0123456789ab\0"u8.ToArray()).ToArray());
+            still.SetProfile(exif);
+            still.Write(Path.Combine(root, live));
+        }
+        var ffmpeg = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../runtime/ffmpeg-fixtures-8.1.2/ffmpeg-8.1.2-essentials_build/bin/ffmpeg.exe"));
+        using (var remux = Process.Start(new ProcessStartInfo(ffmpeg)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            ArgumentList = { "-v", "error", "-nostdin", "-n", "-i", Path.Combine(root, "h264.mp4"),
+                "-t", "2", "-c", "copy", "-an", "-movflags", "use_metadata_tags",
+                "-metadata", "com.apple.quicktime.content.identifier=12345678-1234-4321-ABCD-0123456789AB",
+                Path.Combine(root, "motion.mov") }
+        })!)
+        {
+            await remux.WaitForExitAsync();
+            Check(remux.ExitCode == 0, "test movie with Live Photo metadata");
+        }
         foreach (var path in Directory.GetFiles(root)) File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
         var hashes = Directory.GetFiles(root).ToDictionary(path => path, path => SHA256.HashData(File.ReadAllBytes(path)));
         await window.ScanFolderAsync(root);
-        Check(window.PhotoList.Items.Count == 7, "HEIC/HEIF and video indexed");
+        Check(window.PhotoList.Items.Count == 9, "HEIC/HEIF and video indexed");
         var items = window.PhotoList.Items.Cast<PhotoItem>().ToList();
         foreach (var name in new[] { "example.heic", "alias.HEIF" })
         {
@@ -87,6 +112,33 @@ internal static class IphoneSmokeTest
         window.PhotoList.SelectedItem = items.Single(item => item.Record.RelativePath == "example.heic");
         await window.PreviewTask;
         Check(!window.VideoPanel.Player.IsPlaying && window.VideoPanel.Visibility == Visibility.Collapsed, "photo selection stops video");
+        var paired = items.Single(item => item.Record.RelativePath == live);
+        Check(paired.StateLabel == "LIVE 사진" && items.Single(i => i.StateLabel == "LIVE 영상").Record.RelativePath == "motion.mov",
+            "paired rows labelled " + live);
+        window.PhotoList.SelectedItem = paired;
+        await window.PreviewTask;
+        var bitmap = window.Preview.Source;
+        Check(bitmap != null && window.LiveButton.IsVisible && !window.VideoPanel.Player.IsPlaying, "still first without autoplay");
+        Click(window.LiveButton);
+        await UntilAsync(() => window.VideoPanel.Player.IsPlaying && window.VideoPanel.Player.Time > 100, "paired video plays");
+        using (var motion = window.VideoPanel.Player.Media)
+            Check(motion?.Statistics is { DecodedVideo: > 0 }, "paired video decoded");
+        await UntilAsync(() => window.Viewer.IsVisible && !window.VideoPanel.IsVisible, "end returns to photo");
+        Check(ReferenceEquals(window.Preview.Source, bitmap) && ReferenceEquals(window.PhotoList.SelectedItem, paired)
+            && !window.PreviewHint.Text.Contains("실패"), "still and selection retained");
+        Click(window.LiveButton);
+        await UntilAsync(() => window.VideoPanel.Player.IsPlaying, "replay paired video");
+        Click(window.LiveButton);
+        Check(window.Viewer.IsVisible && !window.VideoPanel.Player.IsPlaying, "manual return to still");
+        Click(window.LiveButton);
+        await UntilAsync(() => window.VideoPanel.Player.IsPlaying, "play before fullscreen");
+        var show = window.CreateSlideshow(false);
+        Check(show != null && !window.VideoPanel.Player.IsPlaying && window.Viewer.IsVisible, "fullscreen stops live movie");
+        show!.Close();
+        Click(window.LiveButton);
+        window.PhotoList.SelectedItem = items.Single(item => item.Record.RelativePath == "example.heic");
+        await window.PreviewTask;
+        Check(!window.VideoPanel.Player.IsPlaying && !window.LiveButton.IsVisible, "selection cancels pending live playback");
         var closing = new MainWindow(Path.Combine(output, "catalog.sqlite")) { ShowInTaskbar = false, ShowActivated = false };
         closing.Show();
         await closing.ScanFolderAsync(root);

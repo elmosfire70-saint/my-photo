@@ -23,7 +23,13 @@ internal sealed record PhotoItem(MediaEntry Record)
         "video-created" => "영상 생성일", "exif-original-wall-clock" => "촬영일", _ => "파일 수정 · 추정 UTC"
     };
     public string DateLabel => $"{Record.DateText[..19].Replace('T', ' ')} · {Source(Record.DateSource)}";
-    public string StateLabel => Record.Error switch { null => Catalog.IsVideo(Record.RelativePath) ? "동영상" : "정상", "UNVERIFIED_FORMAT" => "미검증 형식", _ => "읽기 오류" };
+    public string StateLabel => Record.Error switch
+    {
+        "UNVERIFIED_FORMAT" => "미검증 형식",
+        not null => "읽기 오류",
+        _ when Record.IsLive => Catalog.IsVideo(Record.RelativePath) ? "LIVE 영상" : "LIVE 사진",
+        _ => Catalog.IsVideo(Record.RelativePath) ? "동영상" : "정상"
+    };
 }
 
 public partial class MainWindow : Window
@@ -59,6 +65,7 @@ public partial class MainWindow : Window
     public MainWindow(string database, bool onlineMaps = false, string? backupSettings = null, bool checkStartup = false)
     {
         InitializeComponent();
+        VideoPanel.LiveFinished += ReturnToStill;
         Sidebar.SizeChanged += (_, e) =>
         {
             Timeline.Height = Math.Clamp(e.NewSize.Height - 350, 32, 145);
@@ -149,7 +156,7 @@ public partial class MainWindow : Window
         { Status.Text = "사용 가능한 사진함과 진행 중인 DB 작업을 확인하세요."; return; }
         var picker = new SaveFileDialog
         {
-            Title = "앨범·태그·별점 기능 업데이트 전 백업 · 이미 적용된 경우 생략",
+            Title = "Live Photo 기능 업데이트 전 백업 · 이미 적용된 경우 생략",
             FileName = $"photo-before-index-{DateTime.Now:yyyyMMdd-HHmmss}.sqlite",
             Filter = "사진함 DB|*.sqlite", AddToRecent = false, OverwritePrompt = true
         };
@@ -160,7 +167,7 @@ public partial class MainWindow : Window
         try
         {
             Status.Text = await Task.Run(() => Catalog.Optimize(_database, destination))
-                ? "DB 업데이트 완료 · 다시 수집으로 촬영 정보를 갱신하세요. 백업 " + destination : "이미 최적화된 DB입니다. 새 백업을 만들지 않았습니다.";
+                ? "DB 업데이트 완료 · Live Photo 사진과 영상이 있는 폴더를 각각 다시 수집하세요. 백업 " + destination : "이미 최적화된 DB입니다. 새 백업을 만들지 않았습니다.";
         }
         catch (Exception ex) { Status.Text = "검색 최적화 실패 · " + ex.Message; }
         finally { RecoveryBusy(false); }
@@ -218,6 +225,7 @@ public partial class MainWindow : Window
         {
             var result = await Task.Run(() => Catalog.Scan(_root, _database, cancellation));
             Status.Text = $"수집 완료 · 저장 {result.Written} · 재사용 {result.Skipped} · 오류/미검증 {result.Errors}";
+            if (!result.SupportsLivePhoto) Status.Text += " · Live Photo를 사용하려면 ‘검색 최적화’ 후 다시 수집하세요.";
         }
         catch (OperationCanceledException) { Status.Text = "수집 취소 · 다시 수집하면 저장한 항목을 재사용합니다."; }
         catch (Exception exception) { Status.Text = "수집 실패 · " + exception.Message; }
@@ -448,6 +456,8 @@ public partial class MainWindow : Window
         RawTags.Clear();
         InfoScroll.ScrollToHome();
         Metadata.Text = "";
+        _stillHint = null;
+        LiveButton.Visibility = Visibility.Collapsed;
         VideoPanel.Reset();
         VideoPanel.Visibility = Visibility.Collapsed;
         Viewer.Visibility = Visibility.Visible;
@@ -515,11 +525,57 @@ public partial class MainWindow : Window
             Preview.Source = bitmap;
             Preview.Width = bitmap.PixelWidth;
             Preview.Height = bitmap.PixelHeight;
+            if (item.Record.IsLive)
+            {
+                LiveButton.Content = "▶ LIVE 재생";
+                LiveButton.Visibility = Visibility.Visible;
+            }
             PreviewHint.Text = $"{bitmap.PixelWidth} × {bitmap.PixelHeight} 미리보기 · 긴 변 최대 2400px · 드래그 이동 · Ctrl+휠 확대";
             FitPreview();
         }
         catch (Exception exception) { if (version == _previewVersion && !_closed) PreviewHint.Text = "미리보기 실패 · " + exception.Message; }
         finally { _previewGate.Release(); }
+    }
+
+    private string? _stillHint;
+
+    private async void Live_Click(object sender, RoutedEventArgs e)
+    {
+        if (_stillHint is not null) { ReturnToStill(null); return; }
+        if (PhotoList.SelectedItem is not PhotoItem { Record.IsLive: true } item || Preview.Source is null) return;
+        if (_scan is not null) { Status.Text = "수집이 끝난 뒤 재생하세요."; return; }
+        var version = ++_previewVersion;
+        var database = _database;
+        _stillHint = PreviewHint.Text;
+        LiveButton.Content = "사진으로";
+        ImageTools.IsEnabled = false;
+        PreviewHint.Text = "연결된 영상 확인 중…";
+        try
+        {
+            var movie = await Task.Run(() => Catalog.LiveMovie(database, item.Record));
+            if (_closed || version != _previewVersion) return;
+            Viewer.Visibility = Visibility.Collapsed;
+            VideoPanel.Visibility = Visibility.Visible;
+            PreviewHint.Text = $"LIVE · {Path.Combine(movie.Root, movie.RelativePath)}";
+            await VideoPanel.LoadAsync(movie.Root, movie.RelativePath, live: true);
+        }
+        catch (Exception ex)
+        {
+            if (!_closed && version == _previewVersion) ReturnToStill("LIVE 재생 실패 · " + ex.Message);
+        }
+    }
+
+    private void ReturnToStill(string? error)
+    {
+        if (_stillHint is null) return;
+        _previewVersion++;
+        PreviewHint.Text = error ?? _stillHint;
+        _stillHint = null;
+        LiveButton.Content = "▶ LIVE 재생";
+        VideoPanel.Reset();
+        VideoPanel.Visibility = Visibility.Collapsed;
+        Viewer.Visibility = Visibility.Visible;
+        ImageTools.IsEnabled = true;
     }
 
     internal void FitPreview()
@@ -562,6 +618,7 @@ public partial class MainWindow : Window
 
     internal SlideshowWindow? CreateSlideshow(bool autoPlay)
     {
+        ReturnToStill(null);
         if (_backingUp || _scan is not null || !_queryTask.IsCompleted || _root is null || !File.Exists(_database))
         { Status.Text = "사진 폴더 수집을 완료한 뒤 실행하세요."; return null; }
         if (!SlideshowWindow.TrySeconds(SlideInterval.Text, out var seconds))

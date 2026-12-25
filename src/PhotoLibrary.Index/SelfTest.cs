@@ -153,6 +153,8 @@ internal static class SelfTest
             connection.CreateCollation("WINPATH", StringComparer.OrdinalIgnoreCase.Compare);
             using var drop = connection.CreateCommand();
             drop.CommandText = """
+                DROP INDEX media_live;
+                ALTER TABLE media DROP COLUMN live_id;
                 DROP TABLE labels;
                 DROP INDEX media_all;
                 ALTER TABLE media DROP COLUMN stars;
@@ -206,6 +208,8 @@ internal static class SelfTest
             db.CreateCollation("WINPATH", StringComparer.OrdinalIgnoreCase.Compare);
             using var cmd = db.CreateCommand();
             cmd.CommandText = """
+                DROP INDEX media_live;
+                ALTER TABLE media DROP COLUMN live_id;
                 DROP TABLE labels; DROP INDEX media_all;
                 ALTER TABLE media DROP COLUMN stars; ALTER TABLE media DROP COLUMN favorite;
                 PRAGMA user_version=2;
@@ -238,6 +242,27 @@ internal static class SelfTest
         Expect<IOException>(() => Catalog.Organize(copy, entry with { Length = -1 }, marks), "stale file rejected");
         var saved = Catalog.ReadOrganization(copy, entry);
         Check(saved.Albums == "가족, 여행" && saved.Tags == "100%, Trip" && saved.Favorite && saved.Stars == 4, "multiple labels deduplicated");
+        Catalog.CorrectDate(copy, entry, day.AddDays(1));
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = copy, Pooling = false }.ToString()))
+        {
+            db.Open();
+            db.CreateCollation("WINPATH", StringComparer.OrdinalIgnoreCase.Compare);
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                DROP INDEX media_live;
+                ALTER TABLE media DROP COLUMN live_id;
+                UPDATE media SET extractor=2;
+                PRAGMA user_version=3;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        var v3 = Path.Combine(output, "v3-backup.sqlite");
+        Check(Catalog.Optimize(copy, v3) && Catalog.ReadOrganization(v3, entry) == saved, "v3 backup before live upgrade");
+        Catalog.Scan(root, copy);
+        var corrected = Catalog.Page(copy, root, day.AddDays(1), day.AddDays(1), 10, region: "서울", filter: all).Single();
+        Check(corrected.DateSource == "user" && Catalog.ReadOrganization(copy, corrected) == saved,
+            "live rescan preserves date, region and organization");
+        Catalog.CorrectDate(copy, corrected, null);
         var backup = Path.Combine(output, "organized.sqlite");
         Catalog.Backup(copy, backup);
         Catalog.Inspect(backup);
@@ -258,7 +283,8 @@ internal static class SelfTest
             ArgumentList = { "-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i", "color=size=160x90:duration=0.2",
                 "-movflags", "use_metadata_tags", "-metadata", "com.apple.quicktime.creationdate=2024-03-01T00:00:01+0900",
                 "-metadata", "creation_time=2024-02-29T15:00:01Z", "-metadata", "com.apple.quicktime.location.ISO6709=+37.5665+126.9780+012.3/",
-                "-metadata", "com.apple.quicktime.model=Test Phone", path }
+                "-metadata", "com.apple.quicktime.model=Test Phone",
+                "-metadata", "com.apple.quicktime.content.identifier=12345678-1234-4321-ABCD-0123456789AB", path }
         })!;
         process.WaitForExit();
         Check(process.ExitCode == 0, "synthetic MOV generated");
@@ -277,6 +303,46 @@ internal static class SelfTest
         Check(GpsMetadata.Read(JsonSerializer.Serialize(tags)).Coordinates == new GpsCoordinates(-33.865,151.209), "southern video GPS");
         tags.Tags["location"] = "+91.0000-181.0000/";
         Check(GpsMetadata.Read(JsonSerializer.Serialize(tags)).Error == "GPS_INVALID_VALUE", "out-of-range video GPS refused");
+        CheckLivePhoto(output, db, folder, path);
+    }
+
+    private static void CheckLivePhoto(string output, string db, string folder, string movie)
+    {
+        var photos = Directory.CreateDirectory(Path.Combine(output, "사진 시험")).FullName;
+        var still = Path.Combine(photos, "renamed.jpg");
+        var note = Convert.FromHexString("4170706C6520694F530000014D4D000100110002000000250000002000000000")
+            .Concat("12345678-1234-4321-abcd-0123456789ab\0"u8.ToArray()).ToArray();
+        using (var image = new MagickImage(MagickColors.Blue, 60, 40))
+        {
+            image.Write(Path.Combine(photos, "여행.jpg"));
+            var exif = new ExifProfile();
+            exif.SetValue(ExifTag.MakerNote, note);
+            image.SetProfile(exif);
+            image.Write(still);
+        }
+        Catalog.Scan(photos, db);
+        MediaEntry Photo() => Catalog.Page(db, photos, null, null, 10).Single(x => x.RelativePath == "renamed.jpg");
+        var photo = Photo();
+        Check(photo.IsLive && Catalog.Page(db, folder, null, null, 1).Single().IsLive
+            && Catalog.LiveMovie(db, photo).RelativePath == "여행.MOV", "renamed pair across folders by Apple identifier");
+        Check(!Catalog.Page(db, photos, null, null, 10).Single(x => x.RelativePath == "여행.jpg").IsLive, "no filename guess");
+        Check(Catalog.Scan(photos, db).Skipped == 2, "live photo incremental scan");
+        var backup = Path.Combine(output, "live-backup.sqlite");
+        Catalog.Backup(db, backup);
+        Check(Catalog.Inspect(backup).Count == 3 && Catalog.LiveMovie(backup, photo).Root == folder, "live backup");
+        var duplicate = Path.Combine(folder, "duplicate.mov");
+        File.Copy(movie, duplicate);
+        Catalog.Scan(folder, db);
+        Check(!Photo().IsLive, "duplicate video blocks pairing");
+        Expect<IOException>(() => Catalog.LiveMovie(db, photo), "stale selection after duplicate refused");
+        File.WriteAllText(duplicate, "broken");
+        Catalog.Scan(folder, db);
+        Check(Photo().IsLive, "changed video clears old identifier");
+        File.SetLastWriteTimeUtc(movie, DateTime.UtcNow.AddDays(-1));
+        Expect<IOException>(() => Catalog.LiveMovie(db, photo), "changed video requires rescan");
+        Check(Catalog.AppleIdentifier(note[..30]) is null, "truncated maker note ignored");
+        note[24] = 255;
+        Check(Catalog.AppleIdentifier(note) is null, "invalid maker note offset ignored");
     }
 
     private static void CheckBackup(string database, string output)

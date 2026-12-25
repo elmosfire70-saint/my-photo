@@ -6,10 +6,10 @@ using Microsoft.Data.Sqlite;
 
 namespace PhotoLibrary.Index;
 
-public sealed record ScanResult(int Written, int Skipped, int Errors);
+public sealed record ScanResult(int Written, int Skipped, int Errors, bool SupportsLivePhoto);
 public sealed record MonthSummary(string Month, long Count, long EstimatedCount, long ErrorCount);
 public sealed record MediaEntry(string Root, string RelativePath, string DateText, string DateSource,
-    long? Width, long? Height, string? Error, long Length, long ModifiedTicks, int Stars = 0, bool Favorite = false);
+    long? Width, long? Height, string? Error, long Length, long ModifiedTicks, int Stars = 0, bool Favorite = false, bool IsLive = false);
 public sealed record MediaRow(string Root, string RelativePath, string DateText, string DateSource,
     string? Offset, long? Width, long? Height, string ExifJson, string ProfilesJson, string? Error,
     string? OriginalDate = null, string? OriginalSource = null, string? Region = null);
@@ -73,8 +73,10 @@ public static partial class Catalog
             throw new ArgumentException("Database must be outside the source root.");
         cancellation.ThrowIfCancellationRequested();
         using var connection = Open(database, create: true);
-        var enhanced = Enhanced(connection);
-        var result = new ScanResult(0, 0, 0);
+        var schema = SchemaVersion(connection);
+        var enhanced = schema >= 2;
+        var live = schema >= 4;
+        var result = new ScanResult(0, 0, 0, live);
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = true,
@@ -90,9 +92,12 @@ public static partial class Catalog
             var file = new FileInfo(path);
             var length = file.Length;
             var modified = file.LastWriteTimeUtc;
+            var readLive = live && (IsVideo(path) || extension.ToLowerInvariant() is ".jpg" or ".jpeg" or ".heic" or ".heif");
+            var version = readLive ? 3 : Extractor;
+            string? liveId = null;
             using var existing = Command(connection,
                 "SELECT COUNT(*) FROM media WHERE root=$root AND relative_path=$path AND length=$length AND modified_ticks=$ticks AND error IS NULL"
-                + (enhanced ? $" AND extractor={Extractor}" : ""),
+                + (enhanced ? $" AND extractor={version}" : ""),
                 ("$root", root), ("$path", relative), ("$length", length), ("$ticks", modified.Ticks));
             // ponytail: 크기·수정시각이 같은 내용 변경은 놓칩니다. 엄밀한 변경 감지는 후속 해시 검사로 보완합니다.
             if (Convert.ToInt64(existing.ExecuteScalar()) == 1)
@@ -107,7 +112,6 @@ public static partial class Catalog
             long? width = null, height = null;
             var exifJson = "{}";
             var profilesJson = "{}";
-            var version = Extractor;
             string? error = null;
             if (Unverified.Contains(extension)) error = "UNVERIFIED_FORMAT";
             else if (IsVideo(path))
@@ -121,6 +125,7 @@ public static partial class Catalog
                 {
                     if (video.Width > 0 && video.Height > 0) (width, height) = (video.Width, video.Height);
                     if (video.Capture() is { } capture) (date, dateSource, offset) = capture;
+                    if (readLive) liveId = Identifier(video.Tags.GetValueOrDefault("com.apple.quicktime.content.identifier"));
                 }
                 exifJson = JsonSerializer.Serialize(video);
             }
@@ -134,6 +139,7 @@ public static partial class Catalog
                     width = image.Width;
                     height = image.Height;
                     var exif = image.GetExifProfile();
+                    if (readLive) liveId = AppleIdentifier(exif?.GetValue(ExifTag.MakerNote)?.Value);
                     exifJson = JsonSerializer.Serialize(exif?.Values.ToDictionary(v => v.Tag.ToString(), v => v.GetValue())
                         ?? new Dictionary<string, object>());
                     profilesJson = JsonSerializer.Serialize(image.ProfileNames.ToDictionary(name => name,
@@ -168,8 +174,15 @@ public static partial class Catalog
                 original_source=CASE WHEN date_source='user' THEN excluded.date_source END,
                 date_text=CASE WHEN date_source='user' THEN media.date_text ELSE excluded.date_text END,
                 date_source=CASE WHEN date_source='user' THEN 'user' ELSE excluded.date_source END,
-                region=NULL, extractor=excluded.extractor,
+                region=CASE WHEN length=excluded.length AND modified_ticks=excluded.modified_ticks AND excluded.error IS NULL THEN region END,
+                extractor=excluded.extractor,
                 """ : "date_text=excluded.date_text, date_source=excluded.date_source,";
+            if (live)
+            {
+                columns += ",live_id";
+                values += ",$live";
+                dates += " live_id=excluded.live_id,";
+            }
             using var save = Command(connection, $"""
                 INSERT INTO media(root, relative_path, length, modified_ticks, width, height,
                     date_text, date_source, offset_text, exif_json, profiles_json, error{columns})
@@ -182,6 +195,7 @@ public static partial class Catalog
                 ("$width", width), ("$height", height), ("$date", date), ("$source", dateSource),
                 ("$offset", offset), ("$exif", exifJson), ("$profiles", profilesJson), ("$error", error));
             if (enhanced) save.Parameters.AddWithValue("$version", version);
+            if (live) save.Parameters.AddWithValue("$live", error is null && liveId is not null ? liveId : DBNull.Value);
             save.ExecuteNonQuery();
             result = result with { Written = result.Written + 1, Errors = result.Errors + (error is null ? 0 : 1) };
             progress?.Invoke(result);
@@ -202,13 +216,13 @@ public static partial class Catalog
         if (sql is not null)
         {
             if (sql != PageIndex) throw new IOException("기존 검색 인덱스 구조가 다릅니다.");
-            if (current == 3) return false;
+            if (current == 4) return false;
         }
         // 쓰기 예약을 유지한 채 별도 읽기 연결에서 같은 시점의 백업을 검증한다.
         Backup(database, backup);
         Inspect(backup);
         index.CommandText = (sql is null ? PageIndex + ";" : "") + (current < 2 ? Upgrade : "")
-            + (current < 3 ? CollectionsUpgrade : "");
+            + (current < 3 ? CollectionsUpgrade : "") + (current < 4 ? LiveUpgrade : "");
         index.ExecuteNonQuery();
         transaction.Commit();
         return true;
@@ -223,7 +237,9 @@ public static partial class Catalog
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         using var connection = Open(Path.GetFullPath(database), create: false);
         filter ??= new();
-        var columns = SchemaVersion(connection) == 3 ? "stars,favorite" : "0,0";
+        var schema = SchemaVersion(connection);
+        var columns = schema >= 3 ? "stars,favorite" : "0,0";
+        columns += schema >= 4 ? "," + LivePair : ",0";
         using var command = Command(connection, $"""
             SELECT root,relative_path,date_text,date_source,width,height,error,length,modified_ticks,{columns}
             FROM media WHERE 1
@@ -282,7 +298,7 @@ public static partial class Catalog
         while (reader.Read()) rows.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2),
             reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetInt64(5),
             reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetInt64(7), reader.GetInt64(8),
-            reader.GetInt32(9), reader.GetBoolean(10)));
+            reader.GetInt32(9), reader.GetBoolean(10), reader.GetBoolean(11)));
         if (previous) rows.Reverse();
         return rows;
     }
@@ -388,9 +404,10 @@ public static partial class Catalog
         using var extras = Command(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('media','sqlite_stat1','sqlite_stat4','labels'))");
         var expected = enhanced ? MediaSchema.Replace("PRIMARY KEY", "extractor INTEGER NOT NULL DEFAULT 0, original_date TEXT, original_source TEXT, region TEXT, PRIMARY KEY") : MediaSchema;
         using var labels = Command(connection, "SELECT sql FROM sqlite_schema WHERE name='labels' AND type='table'");
-        if (version == 3)
+        if (version >= 3)
         {
             expected = expected.Replace("PRIMARY KEY", "stars INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0, PRIMARY KEY");
+            if (version >= 4) expected = expected.Replace("PRIMARY KEY", "live_id TEXT, PRIMARY KEY");
             if (labels.ExecuteScalar() is not string table || Normalize(table) != Normalize(LabelsSchema))
                 throw new IOException("앨범·태그 구조가 일치하지 않습니다.");
             using var invalidLabels = Command(connection, """
@@ -469,7 +486,7 @@ public static partial class Catalog
             using var version = Command(connection, "PRAGMA user_version");
             if (existed || !create)
             {
-                if (Convert.ToInt32(identity.ExecuteScalar()) != ApplicationId || Convert.ToInt32(version.ExecuteScalar()) is not (1 or 2 or 3))
+                if (Convert.ToInt32(identity.ExecuteScalar()) != ApplicationId || Convert.ToInt32(version.ExecuteScalar()) is not (1 or 2 or 3 or 4))
                     throw new IOException("Not a supported photo catalog; existing database was not modified.");
             }
             else
@@ -483,6 +500,7 @@ public static partial class Catalog
                     {PageIndex};
                     {Upgrade}
                     {CollectionsUpgrade}
+                    {LiveUpgrade}
                     COMMIT;
                     """);
                 initialize.ExecuteNonQuery();

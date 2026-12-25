@@ -36,7 +36,7 @@ internal sealed class VideoMetadata
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
                 StandardOutputEncoding = System.Text.Encoding.UTF8, WorkingDirectory = Bin,
                 ArgumentList = { "-v", "quiet", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", "v:0",
-                    "-show_entries", "stream=width,height:format_tags=creation_time,location,location-eng,make,model,com.apple.quicktime.creationdate,com.apple.quicktime.location.ISO6709,com.apple.quicktime.make,com.apple.quicktime.model,com.apple.quicktime.location.accuracy.horizontal",
+                    "-show_entries", "stream=width,height:format_tags=creation_time,location,location-eng,make,model,com.apple.quicktime.creationdate,com.apple.quicktime.location.ISO6709,com.apple.quicktime.make,com.apple.quicktime.model,com.apple.quicktime.location.accuracy.horizontal,com.apple.quicktime.content.identifier",
                     "-of", "json", "-i", path }
             })!;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);

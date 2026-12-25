@@ -1,5 +1,23 @@
 # 결정 기록
 
+## 7단계 Live Photo
+
+Apple WWDC16 세션 501과 로컬 ExifTool 13.60 Apple.pm·MakerNotes.pm·QuickTime.pm에서 사진 MakerNote 0x0011과 영상 content.identifier를 대조했다. 파일명·촬영 시각은 근거로 사용하지 않는다. 등록 폴더를 넘어 같은 UUID의 유일한 사진·영상 쌍을 조회한다. 두 행을 병합하거나 이동하지 않으며 재생은 사용자 클릭으로만 시작한다.
+
+합성 JPEG·MOV의 식별자는 로컬 ExifTool로 독립 확인했다. 공개 HEIC 시험 사본에 합성 EXIF를 복사하고 ExifTool Validate OK를 확인했다. 격리 환경에서 MagickImage.Ping이 Permission denied로 실패했으나 동일 명령을 일반 PC 환경에서 재실행해 오류 0건과 MakerNote를 확인했다. 진단용 예외 출력은 제거했다.
+
+최종 Release 빌드 경고·오류 0건. 아래 검사는 모두 exit 0이다. 새 출력 폴더 이름으로 재실행한다. 첫 iPhone 시험은 합성 JPEG, 두 번째는 기존 공개 시험 세트에 합성 Apple MakerNote를 담은 live.heic를 추가해 실행했다. 두 경우 모두 합성 MOV를 사용했다. HEIC 쌍에서 프레임 해독, 수동·자동 복귀와 전체 화면 전환도 확인했다. VLC 가속 및 WASAPI 경고가 있었고 실제 스피커 출력, 실제 기기에서 가져온 Live Photo와 100만 건 성능은 이번에 검증하지 않았다. 개인 원본·DB는 변경하지 않았다.
+
+```powershell
+E:/tools/dotnet10/dotnet.exe build src/PhotoLibrary.Desktop -c Release --no-restore
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Index/bin/Release/net10.0/PhotoLibrary.Index.dll --self-test test-artifacts/phase7-catalog-03
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --iphone-test test-artifacts/phase7-iphone-01 test-artifacts/iphone-media-final
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --iphone-test test-artifacts/phase7-iphone-02 test-artifacts/phase7-heic-fixture
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --smoke-test test-artifacts/phase7-smoke-02
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --slideshow-test test-artifacts/phase7-slideshow-02
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --map-test test-artifacts/phase7-map-02
+```
+
 ## 6단계 사진함 정리
 
 원본과 분리한 DB의 등록 폴더·상대 경로를 정리 단위로 쓴다. 한 항목에 여러 앨범과 태그를 연결하고 이름은 앞뒤 공백 제거, 대소문자 무시, 정확히 일치로 조회한다. 전체 폴더 보기는 날짜 내림차순과 폴더·경로 오름차순을 사용한다. 백업 전에는 기존 DB를 변경하지 않는다.

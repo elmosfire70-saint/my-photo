@@ -15,6 +15,8 @@ public partial class VideoPane : UserControl, IDisposable
     private readonly DispatcherTimer _timer;
     private int _generation;
     private bool _updating, _disposed;
+    private bool _live;
+    internal event Action<string?>? LiveFinished;
     internal MediaPlayer? Player => _player;
     internal string EngineVersion => _engine?.Version ?? "not initialized";
 
@@ -25,7 +27,7 @@ public partial class VideoPane : UserControl, IDisposable
         _timer.Tick += (_, _) => UpdatePlayback();
     }
 
-    internal async Task LoadAsync(string root, string relativePath)
+    internal async Task LoadAsync(string root, string relativePath, bool live = false)
     {
         var path = Catalog.ResolveMediaPath(root, relativePath);
         if (!Catalog.IsVideo(path)) throw new IOException("MOV/MP4 로컬 파일만 재생합니다.");
@@ -48,12 +50,15 @@ public partial class VideoPane : UserControl, IDisposable
         PlayButton.IsEnabled = PauseButton.IsEnabled = StopButton.IsEnabled = true;
         Information.Text = $"재생 준비 · LibVLC {EngineVersion} · 재생 버튼을 누르세요.";
         Clock.Text = "00:00 / " + FormatTime(media.Duration);
+        _live = live;
+        if (live && !_player.Play()) throw new IOException("Live Photo 영상을 시작할 수 없습니다.");
         _timer.Start();
     }
 
     internal void Reset()
     {
         _generation++;
+        _live = false;
         _timer?.Stop();
         if (_player is not null)
         {
@@ -74,7 +79,12 @@ public partial class VideoPane : UserControl, IDisposable
         else if (!_player.Play()) Information.Text = "재생을 시작하지 못했습니다.";
     }
     private void Pause_Click(object sender, RoutedEventArgs e) => _player?.SetPause(true);
-    private void Stop_Click(object sender, RoutedEventArgs e) { _player?.Stop(); Clock.Text = "정지됨"; }
+    private void Stop_Click(object sender, RoutedEventArgs e)
+    {
+        if (_live) { LiveFinished?.Invoke(null); return; }
+        _player?.Stop();
+        Clock.Text = "정지됨";
+    }
     private void Volume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_player is not null) _player.Volume = (int)e.NewValue;
@@ -86,6 +96,11 @@ public partial class VideoPane : UserControl, IDisposable
     private void UpdatePlayback()
     {
         if (_player is null || _disposed) return;
+        if (_live && _player.State is VLCState.Ended or VLCState.Error)
+        {
+            LiveFinished?.Invoke(_player.State == VLCState.Error ? "LIVE 영상 재생에 실패했습니다." : null);
+            return;
+        }
         _updating = true;
         Seek.IsEnabled = _player.IsSeekable;
         Seek.Value = Math.Clamp(_player.Position, 0, 1);
