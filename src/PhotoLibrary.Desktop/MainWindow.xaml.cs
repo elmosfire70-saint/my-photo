@@ -467,6 +467,8 @@ public partial class MainWindow : Window
         VideoPanel.Visibility = Visibility.Collapsed;
         Viewer.Visibility = Visibility.Visible;
         ImageTools.IsEnabled = true;
+        RotationTools.IsEnabled = false;
+        PreviewRotation.Angle = 0;
         Preview.Source = null;
         Preview.Width = Preview.Height = 0;
         if (item is null) { PreviewHint.Text = "사진을 선택하세요."; return; }
@@ -546,6 +548,7 @@ public partial class MainWindow : Window
             Preview.Source = bitmap;
             Preview.Width = bitmap.PixelWidth;
             Preview.Height = bitmap.PixelHeight;
+            RotationTools.IsEnabled = true;
             if (item.Record.IsLive)
             {
                 LiveButton.Content = "▶ LIVE 재생";
@@ -615,11 +618,19 @@ public partial class MainWindow : Window
         MediaArea.Margin = side ? new Thickness(0, 0, 12, 0) : new Thickness(0);
     }
 
+    private void Rotate_Click(object sender, RoutedEventArgs e)
+    {
+        if (!RotationTools.IsEnabled || Preview.Source is null) return;
+        PreviewRotation.Angle = (PreviewRotation.Angle + (sender == RotateLeft ? 270 : 90)) % 360;
+        FitPreview();
+    }
+
     internal void FitPreview()
     {
         if (Preview.Source is not BitmapSource bitmap) return;
-        var fit = 100 * Math.Min(Math.Max(1, Viewer.ActualWidth - 4) / bitmap.PixelWidth,
-            Math.Max(1, Viewer.ActualHeight - 4) / bitmap.PixelHeight);
+        var bounds = PreviewRotation.TransformBounds(new Rect(0, 0, bitmap.PixelWidth, bitmap.PixelHeight));
+        var fit = 100 * Math.Min(Math.Max(1, Viewer.ActualWidth - 4) / bounds.Width,
+            Math.Max(1, Viewer.ActualHeight - 4) / bounds.Height);
         Zoom.Minimum = Math.Min(10, fit);
         Zoom.Value = Math.Min(fit, Zoom.Maximum);
         _fitToWindow = true;

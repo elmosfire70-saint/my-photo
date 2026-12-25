@@ -117,8 +117,27 @@ internal static class UiSmokeTest
             throw new Exception("FAIL: preview root escape accepted");
         }
         catch (IOException) { Check(true, "preview root escape rejected"); }
+        var source = window.Preview.Source;
+        Check(window.RotateLeft.IsEnabled && window.RotateRight.IsEnabled, "rotation available for photos");
+        Click(window.RotateLeft);
+        await IdleAsync(window);
+        var rotated = window.Preview.LayoutTransform.TransformBounds(new Rect(0, 0, 2000, 1400));
+        Check(window.PreviewRotation.Angle == 270 && rotated.Height > rotated.Width
+            && window.Viewer.ScrollableHeight == 0 && window.Viewer.ScrollableWidth == 0
+            && Math.Abs(rotated.Height - window.Viewer.ActualHeight) < 5, "left rotation fits portrait without cropping");
+        Capture(window, Path.Combine(output, "rotation.png"));
+        Click(window.RotateRight);
+        Check(window.PreviewRotation.Angle == 0, "opposite rotations cancel");
+        for (var turn = 1; turn <= 4; turn++)
+        {
+            Click(window.RotateRight);
+            Check(window.PreviewRotation.Angle == turn * 90 % 360 && ReferenceEquals(source, window.Preview.Source),
+                "right rotation reuses bitmap " + turn);
+        }
+        Click(window.RotateRight);
         window.Zoom.Value = 800;
         await IdleAsync(window);
+        Check(window.Viewer.ExtentHeight > window.Viewer.ExtentWidth, "rotated zoom uses portrait scroll bounds");
         Check(window.Viewer.ScrollableWidth > 0 && window.Viewer.ScrollableHeight > 0, "800 percent scroll extents");
         window.Viewer.ScrollToHorizontalOffset(1000);
         window.Viewer.ScrollToVerticalOffset(600);
@@ -135,10 +154,12 @@ internal static class UiSmokeTest
         await window.PreviewTask;
         await oldPreview;
         Check(window.Preview.Source is null && window.PreviewHint.Text.Contains("INVALID_IMAGE"), "stale preview discarded and error shown");
+        Check(!window.RotateLeft.IsEnabled && !window.RotateRight.IsEnabled, "rotation disabled without photo");
         Check(window.Metadata.Text.Contains("읽기 오류로 위치 미확정"), "unreadable photo GPS remains unknown");
         window.PhotoList.SelectedItem = healthy;
         await window.PreviewTask;
         Check(window.Metadata.Text.Contains("정보 없음(위치 추정하지 않음)"), "absent GPS is not inferred");
+        Check(window.PreviewRotation.Angle == 0 && window.RotateLeft.IsEnabled, "next photo starts unrotated");
         var canceled = window.ScanFolderAsync(root);
         Click(window.CancelScan);
         await canceled;
