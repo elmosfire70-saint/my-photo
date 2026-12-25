@@ -1,5 +1,25 @@
 # 결정 기록
 
+## 대용량 목록
+
+기존 DB는 자동으로 변경하지 않는다. 일일 백업은 당일 변경을 놓칠 수 있으므로 검색 최적화 시 별도 백업을 검증한다. 테이블과 기존 CLI 상세 조회 계약은 유지한다. 개인 DB 대신 디스크에 합성한 DB만 사용한다.
+
+검색 최적화는 자동 백업 설정과 무관하게 새 경로를 선택한다. SQLite 쓰기 예약 중 백업·무결성·구조 검사를 마친 뒤 인덱스를 커밋한다. 목록 페이지는 적용된 필터와 DB 순서의 경계 키를 사용하고 전체 화면은 선택된 페이지를 재사용한다. 수집 중 새로 고침과 비인접 이동에는 순번 조회가 남아 있다.
+
+Release 검사 명령은 저장소 루트 기준이다. 모두 exit 0, 빌드 경고·오류 0건이다.
+
+```powershell
+E:/tools/dotnet10/dotnet.exe build src/PhotoLibrary.Desktop -c Release --no-restore
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Index/bin/Release/net10.0/PhotoLibrary.Index.dll --self-test test-artifacts/scale-catalog-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Index/bin/Release/net10.0/PhotoLibrary.Index.dll --scale-test test-artifacts/scale-db-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --smoke-test test-artifacts/scale-smoke-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --slideshow-test test-artifacts/scale-slideshow-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --map-test test-artifacts/scale-map-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --iphone-test test-artifacts/scale-iphone-01 test-artifacts/iphone-media-final
+```
+
+재실행은 새 출력 폴더명으로 한다. 합성 10만/100만 건과 다른 폴더 한 행, 동일 시각 2,500건씩, 한글·대소문자 혼합 경로. 디스크 DB의 준비된 200건 전체 페이지 정방향/역방향 p95는 10만 건 9.37/8.75ms, 100만 건 10.50/14.02ms였다. 기간 지정 포함 양방향 누락·중복 없음. 100만 건 합성 삽입 8.66초, 백업과 인덱스 추가 29.49초, DB 325,292,032 → 453,296,128바이트. 실제 수집·시작 검사·타임라인·화면 렌더링·외장 장치 지연은 측정에 포함하지 않았다. VLC의 하드웨어 가속·오디오 장치 경고가 있었으며 무음 디코딩 검사는 통과했다. 실제 소리 출력은 미검증이다.
+
 ## DB 복원
 
 Release 빌드 0경고·0오류. Index --self-test test-artifacts/restore-catalog-02, Desktop --smoke-test test-artifacts/fast-smoke-restore-02, --slideshow-test test-artifacts/fast-slideshow-restore-02 모두 exit 0. WAL 스냅샷, 스키마 거부, 205건 승인/취소, 경합 잠금, 설정 교체 실패, 시작 경로 재읽기, 파일 분리·손상과 복귀, 원본·DB·백업 해시를 확인했다. 승인 응답은 시험에서 주입했다. 실제 시스템 종료·디스크 고갈과 별도 프로세스 동시 실행은 미검증이다.

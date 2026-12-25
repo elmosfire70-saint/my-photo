@@ -63,9 +63,18 @@ internal static class UiSmokeTest
         await scan;
         Check(window.Status.Text.StartsWith("수집 완료"), "scan completed through UI");
         Check(window.PhotoList.Items.Count == 200 && window.NextPage.IsEnabled, "first page is bounded");
+        var firstPage = window.PhotoList.Items.Cast<PhotoItem>().ToArray();
         Click(window.NextPage);
         await window.QueryTask;
         Check(window.PhotoList.Items.Count == 5 && window.PreviousPage.IsEnabled && !window.NextPage.IsEnabled, "next page");
+        window.FromDate.SelectedDate = new DateTime(2099, 1, 1);
+        Click(window.PreviousPage);
+        await window.QueryTask;
+        Check(firstPage.SequenceEqual(window.PhotoList.Items.Cast<PhotoItem>()) && window.NextPage.IsEnabled
+            && !window.PreviousPage.IsEnabled, "reverse cursor restores applied page even with pending edits");
+        Click(window.NextPage);
+        await window.QueryTask;
+        Check(window.PhotoList.Items.Count == 5, "forward cursor preserves applied filter");
         Check(window.TimelineSummary.Text.Contains("205") && window.Timeline.Items.Count >= 3, "timeline counts all pages");
         var year2020 = window.Timeline.Items.Cast<TreeViewItem>().Single(item => item.Header.ToString()!.StartsWith("2020년"));
         year2020.IsExpanded = true;

@@ -9,7 +9,7 @@ namespace PhotoLibrary.Index;
 
 internal static class SelfTest
 {
-    internal static void Run(string output)
+    internal static void Run(string output, bool scale = false)
     {
         output = Path.GetFullPath(output);
         var artifacts = Path.GetFullPath("test-artifacts") + Path.DirectorySeparatorChar;
@@ -20,6 +20,7 @@ internal static class SelfTest
                 throw new IOException("Self-test does not follow links or junctions.");
         var root = Path.Combine(output, "한글 사진 ä");
         Directory.CreateDirectory(Path.Combine(root, "nested"));
+        if (scale) { ScaleTest.Run(output, root); return; }
         var jpeg = Path.Combine(root, "촬영 A.JPG");
         using (var image = new MagickImage(MagickColors.CornflowerBlue, 64, 48))
         {
@@ -144,6 +145,22 @@ internal static class SelfTest
         Check(timelineHashes.All(pair => pair.Value.SequenceEqual(SHA256.HashData(File.ReadAllBytes(pair.Key)))), "timeline sources unchanged");
         CheckGps();
         CheckBackup(database, output);
+        var legacy = Path.Combine(output, "legacy.sqlite");
+        Catalog.Backup(database, legacy);
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = legacy, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var drop = connection.CreateCommand();
+            drop.CommandText = "DROP INDEX media_page";
+            drop.ExecuteNonQuery();
+        }
+        var before = Catalog.Page(legacy, root, null, null, 200);
+        var snapshot = Path.Combine(output, "before-index.sqlite");
+        Expect<DirectoryNotFoundException>(() => Catalog.Optimize(legacy, Path.Combine(output, "missing", "backup.sqlite")), "no index without backup");
+        Check(Catalog.Optimize(legacy, snapshot) && !Catalog.Optimize(legacy, snapshot), "legacy index installed once");
+        Check(before.SequenceEqual(Catalog.Page(legacy, root, null, null, 200))
+            && Catalog.List(snapshot).SequenceEqual(Catalog.List(legacy)), "legacy ordering and full backup preserved");
+        Catalog.Verify(legacy);
         Console.WriteLine("PASS: catalog self-test completed");
     }
 

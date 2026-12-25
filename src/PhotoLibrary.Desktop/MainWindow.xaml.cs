@@ -12,7 +12,7 @@ using PhotoLibrary.Index;
 
 namespace PhotoLibrary.Desktop;
 
-internal sealed record PhotoItem(MediaRow Record)
+internal sealed record PhotoItem(MediaEntry Record)
 {
     public string DateLabel => $"{Record.DateText[..19].Replace('T', ' ')} · {(Record.DateSource == "exif-original-wall-clock" ? "촬영일" : "추정 UTC")}";
     public string StateLabel => Record.Error switch { null => Catalog.IsVideo(Record.RelativePath) ? "동영상" : "정상", "UNVERIFIED_FORMAT" => "미검증 형식", _ => "읽기 오류" };
@@ -122,6 +122,29 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void Optimize_Click(object sender, RoutedEventArgs e)
+    {
+        if (_backingUp || _scan is not null || _unavailable || !File.Exists(_database))
+        { Status.Text = "사용 가능한 사진함과 진행 중인 DB 작업을 확인하세요."; return; }
+        var picker = new SaveFileDialog
+        {
+            Title = "검색 최적화 전 DB 백업 · 이미 최적화된 경우 생략",
+            FileName = $"photo-before-index-{DateTime.Now:yyyyMMdd-HHmmss}.sqlite",
+            Filter = "사진함 DB|*.sqlite", AddToRecent = false, OverwritePrompt = true
+        };
+        if (picker.ShowDialog(this) != true || _backingUp) return;
+        var destination = picker.FileName;
+        RecoveryBusy(true);
+        Status.Text = "DB 백업 확인 및 검색 최적화 중…";
+        try
+        {
+            Status.Text = await Task.Run(() => Catalog.Optimize(_database, destination))
+                ? "검색 최적화 완료 · 변경 전 백업 " + destination : "이미 최적화된 DB입니다. 새 백업을 만들지 않았습니다.";
+        }
+        catch (Exception ex) { Status.Text = "검색 최적화 실패 · " + ex.Message; }
+        finally { RecoveryBusy(false); }
+    }
+
     private async void BackupDatabase_Click(object sender, RoutedEventArgs e)
     {
         var picker = new SaveFileDialog { Title = "사진함 DB 백업 · 새 파일만 가능", FileName = $"photo-backup-{DateTime.Now:yyyyMMdd-HHmmss}.sqlite",
@@ -155,7 +178,10 @@ public partial class MainWindow : Window
         if (_scan is not null || _backingUp || _unavailable) return;
         RecoveredRoots.Visibility = Visibility.Collapsed;
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        _offset = 0;
+        _queryVersion++;
+        _offset = _listedOffset = 0;
+        _listedFrom = _listedTo = null;
+        PreviousPage.IsEnabled = NextPage.IsEnabled = false;
         PhotoList.ItemsSource = null;
         ResetTimeline();
         FolderLabel.Text = _root;
@@ -186,13 +212,13 @@ public partial class MainWindow : Window
         }
     }
 
-    internal Task RefreshRowsAsync(bool refreshTimeline = false)
+    internal Task RefreshRowsAsync(bool refreshTimeline = false, int move = 0)
     {
-        _queryTask = RefreshAfterAsync(_queryTask, ++_queryVersion, refreshTimeline);
+        _queryTask = RefreshAfterAsync(_queryTask, ++_queryVersion, refreshTimeline, move);
         return _queryTask;
     }
 
-    private async Task RefreshAfterAsync(Task prior, int version, bool refreshTimeline)
+    private async Task RefreshAfterAsync(Task prior, int version, bool refreshTimeline, int move)
     {
         await prior;
         if (_closed || _root is null || !File.Exists(_database)) return;
@@ -201,16 +227,26 @@ public partial class MainWindow : Window
         var offset = _offset;
         var from = FromDate.SelectedDate is { } first ? DateOnly.FromDateTime(first) : (DateOnly?)null;
         var to = ToDate.SelectedDate is { } last ? DateOnly.FromDateTime(last) : (DateOnly?)null;
+        MediaEntry? anchor = null;
+        if (move != 0)
+        {
+            if (PhotoList.ItemsSource is not IList<PhotoItem> { Count: > 0 } page) return;
+            anchor = move < 0 ? page[0].Record : page[^1].Record;
+            from = _listedFrom;
+            to = _listedTo;
+            offset = _listedOffset + PageSize * move;
+        }
         try
         {
             var result = await Task.Run(() => (
-                Rows: Catalog.List(database, from, to, PageSize + 1, root, offset),
+                Rows: Catalog.Page(database, root, from, to, move < 0 ? PageSize : PageSize + 1,
+                    anchor, previous: move < 0, offset: anchor is null ? offset : 0),
                 Months: refreshTimeline ? Catalog.Months(database, root) : null));
             if (_closed || root != _root || database != _database) return;
             // 타임라인은 기간/페이지와 무관하므로 오래된 목록 요청에서도 같은 루트의 집계는 반영합니다.
             if (result.Months is not null) RenderTimeline(result.Months);
-            if (version != _queryVersion || offset != _offset) return;
-            _listedFrom = from; _listedTo = to; _listedOffset = offset;
+            if (version != _queryVersion) return;
+            _listedFrom = from; _listedTo = to; _offset = _listedOffset = offset;
             var rows = result.Rows;
             var selected = (PhotoList.SelectedItem as PhotoItem)?.Record.RelativePath;
             var items = rows.Take(PageSize).Select(row => new PhotoItem(row)).ToList();
@@ -219,7 +255,7 @@ public partial class MainWindow : Window
                 PhotoList.ItemsSource = items;
                 if (selected is not null) PhotoList.SelectedItem = items.FirstOrDefault(item => item.Record.RelativePath == selected);
             }
-            NextPage.IsEnabled = rows.Count > PageSize;
+            NextPage.IsEnabled = move < 0 || rows.Count > PageSize;
             PreviousPage.IsEnabled = offset > 0;
             PageLabel.Text = $"{offset / PageSize + 1}쪽 · {items.Count}건";
         }
@@ -235,8 +271,8 @@ public partial class MainWindow : Window
     private void CancelScan_Click(object sender, RoutedEventArgs e) => _scan?.Cancel();
     private async void Apply_Click(object sender, RoutedEventArgs e) { _timelineKey = null; UpdateTimelineSelection(); _offset = 0; await RefreshRowsAsync(); }
     private async void Clear_Click(object sender, RoutedEventArgs e) { FromDate.SelectedDate = ToDate.SelectedDate = null; _timelineKey = "all"; UpdateTimelineSelection(); _offset = 0; await RefreshRowsAsync(); }
-    private async void Previous_Click(object sender, RoutedEventArgs e) { _offset = Math.Max(0, _offset - PageSize); await RefreshRowsAsync(); }
-    private async void Next_Click(object sender, RoutedEventArgs e) { _offset = checked(_offset + PageSize); await RefreshRowsAsync(); }
+    private async void Previous_Click(object sender, RoutedEventArgs e) => await RefreshRowsAsync(move: -1);
+    private async void Next_Click(object sender, RoutedEventArgs e) => await RefreshRowsAsync(move: 1);
 
     private void ResetTimeline()
     {
@@ -315,15 +351,26 @@ public partial class MainWindow : Window
     private async Task ShowPreviewAsync(PhotoItem? item)
     {
         var version = ++_previewVersion;
-        MapPanel.SetPhoto(item?.Record);
+        MapPanel.SetPhoto(null);
+        Metadata.Text = "";
         VideoPanel.Reset();
         VideoPanel.Visibility = Visibility.Collapsed;
         Viewer.Visibility = Visibility.Visible;
         ImageTools.IsEnabled = true;
         Preview.Source = null;
         Preview.Width = Preview.Height = 0;
-        if (item is null) { Metadata.Text = ""; PreviewHint.Text = "사진을 선택하세요."; return; }
-        var row = item.Record;
+        if (item is null) { PreviewHint.Text = "사진을 선택하세요."; return; }
+        PreviewHint.Text = "사진 정보 조회 중…";
+        var database = _database;
+        MediaRow row;
+        try { row = await Task.Run(() => Catalog.Detail(database, item.Record)); }
+        catch (Exception ex)
+        {
+            if (version == _previewVersion && !_closed) PreviewHint.Text = "사진 정보 조회 실패 · " + ex.Message;
+            return;
+        }
+        if (version != _previewVersion || _closed) return;
+        MapPanel.SetPhoto(row);
         var gps = GpsMetadata.Read(row.ExifJson);
         var location = Catalog.IsVideo(row.RelativePath) ? "GPS · 영상 위치는 아직 미추출"
             : row.Error is not null ? "GPS · 미검증/읽기 오류로 위치 미확정"
@@ -411,17 +458,18 @@ public partial class MainWindow : Window
         // 화면 정렬 순번 대신 마지막으로 조회한 페이지의 DB 순번과 파일 경로를 사용한다.
         var position = 0;
         string? firstPhoto = null;
+        MediaEntry[] initialPage = [];
         if (PhotoList.SelectedItem is PhotoItem item)
         {
-            var index = (PhotoList.ItemsSource as IList<PhotoItem>)?.IndexOf(item) ?? -1;
-            if (index < 0)
+            if (PhotoList.ItemsSource is not IList<PhotoItem> page || page.IndexOf(item) < 0)
             { Status.Text = "목록을 새로 조회한 뒤 사진을 다시 선택하세요."; return null; }
-            position = _listedOffset + index;
+            initialPage = page.Select(photo => photo.Record).ToArray();
+            position = _listedOffset + page.IndexOf(item);
             if (item.Record.Error is null && !Catalog.IsVideo(item.Record.RelativePath))
                 firstPhoto = item.Record.RelativePath;
         }
         var show = new SlideshowWindow(_database, _root, _listedFrom, _listedTo,
-            position, seconds, autoPlay, firstPhoto) { Owner = this };
+            position, seconds, autoPlay, firstPhoto, initialPage) { Owner = this };
         show.Closed += (_, _) => SlideInterval.Text = show.IntervalSeconds.ToString(CultureInfo.InvariantCulture);
         return show;
     }

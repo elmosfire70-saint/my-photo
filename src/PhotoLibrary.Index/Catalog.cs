@@ -8,6 +8,8 @@ namespace PhotoLibrary.Index;
 
 public sealed record ScanResult(int Written, int Skipped, int Errors);
 public sealed record MonthSummary(string Month, long Count, long EstimatedCount, long ErrorCount);
+public sealed record MediaEntry(string Root, string RelativePath, string DateText, string DateSource,
+    long? Width, long? Height, string? Error, long Length, long ModifiedTicks);
 public sealed record MediaRow(string Root, string RelativePath, string DateText, string DateSource,
     string? Offset, long? Width, long? Height, string ExifJson, string ProfilesJson, string? Error);
 
@@ -21,6 +23,7 @@ public static class Catalog
             PRIMARY KEY(root,relative_path))
         """;
     private const int ApplicationId = 0x50484F54;
+    private const string PageIndex = "CREATE INDEX media_page ON media(root,date_text DESC,relative_path ASC)";
     private static readonly HashSet<string> Supported = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".avif", ".heic", ".heif" };
     private static readonly HashSet<string> Unverified = new(StringComparer.OrdinalIgnoreCase)
@@ -147,6 +150,81 @@ public static class Catalog
         return result;
     }
 
+    public static bool Optimize(string database, string backup)
+    {
+        using var connection = Open(Path.GetFullPath(database), create: false, verify: true);
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var index = Command(connection, "SELECT sql FROM sqlite_schema WHERE name='media_page'");
+        index.Transaction = transaction;
+        if (index.ExecuteScalar() is string sql)
+        {
+            if (sql != PageIndex) throw new IOException("기존 검색 인덱스 구조가 다릅니다.");
+            return false;
+        }
+        // 쓰기 예약을 유지한 채 별도 읽기 연결에서 같은 시점의 백업을 검증한다.
+        Backup(database, backup);
+        Inspect(backup);
+        index.CommandText = PageIndex;
+        index.ExecuteNonQuery();
+        transaction.Commit();
+        return true;
+    }
+
+    public static IReadOnlyList<MediaEntry> Page(string database, string root, DateOnly? from, DateOnly? to,
+        int limit, MediaEntry? anchor = null, bool previous = false, int offset = 0)
+    {
+        if (limit is < 1 or > 1000 || offset < 0) throw new ArgumentOutOfRangeException();
+        if (from > to) throw new ArgumentException("시작일은 종료일보다 늦을 수 없습니다.");
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        using var connection = Open(Path.GetFullPath(database), create: false);
+        using var command = Command(connection, """
+            SELECT root,relative_path,date_text,date_source,width,height,error,length,modified_ticks
+            FROM media WHERE root=$root
+            """, ("$root", root), ("$limit", limit), ("$offset", offset));
+        if (anchor is not null)
+        {
+            if (offset != 0 || !StringComparer.OrdinalIgnoreCase.Equals(root, anchor.Root))
+                throw new ArgumentException("페이지 기준과 폴더 또는 위치가 일치하지 않습니다.");
+            command.CommandText += previous
+                ? " AND date_text >= $date AND (date_text > $date OR relative_path < $path)"
+                : " AND date_text <= $date AND (date_text < $date OR relative_path > $path)";
+            command.Parameters.AddWithValue("$date", anchor.DateText);
+            command.Parameters.AddWithValue("$path", anchor.RelativePath);
+        }
+        if (from is { } first)
+        {
+            command.CommandText += " AND date_text >= $from";
+            command.Parameters.AddWithValue("$from", first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        }
+        if (to is { } last)
+        {
+            command.CommandText += " AND date_text <= $to";
+            command.Parameters.AddWithValue("$to", last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "T23:59:59.9999999");
+        }
+        command.CommandText += previous ? " ORDER BY date_text ASC,relative_path DESC" : " ORDER BY date_text DESC,relative_path ASC";
+        command.CommandText += " LIMIT $limit OFFSET $offset";
+        using var reader = command.ExecuteReader();
+        var rows = new List<MediaEntry>(limit);
+        while (reader.Read()) rows.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+            reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetInt64(5),
+            reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetInt64(7), reader.GetInt64(8)));
+        if (previous) rows.Reverse();
+        return rows;
+    }
+
+    public static MediaRow Detail(string database, MediaEntry entry)
+    {
+        using var connection = Open(Path.GetFullPath(database), create: false);
+        using var command = Command(connection, """
+            SELECT offset_text,exif_json FROM media WHERE root=$root AND relative_path=$path
+                AND length=$length AND modified_ticks=$ticks
+            """, ("$root", entry.Root), ("$path", entry.RelativePath), ("$length", entry.Length), ("$ticks", entry.ModifiedTicks));
+        using var row = command.ExecuteReader();
+        if (!row.Read()) throw new IOException("사진 정보가 변경되었습니다. 목록을 다시 조회하세요.");
+        return new(entry.Root, entry.RelativePath, entry.DateText, entry.DateSource,
+            row.IsDBNull(0) ? null : row.GetString(0), entry.Width, entry.Height, row.GetString(1), "{}", entry.Error);
+    }
+
     public static IReadOnlyList<MediaRow> List(string database, DateOnly? from = null, DateOnly? to = null, int limit = 200,
         string? root = null, int offset = 0)
     {
@@ -154,7 +232,6 @@ public static class Catalog
         if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
         if (from > to) throw new ArgumentException("From date must not exceed to date.");
         using var connection = Open(Path.GetFullPath(database), create: false);
-        // ponytail: OFFSET은 뒤쪽 페이지에서 느려집니다. 대규모 검증 단계에서 키셋 페이지로 교체합니다.
         using var command = Command(connection, """
             SELECT root,relative_path,date_text,date_source,offset_text,width,height,exif_json,profiles_json,error
             FROM media WHERE ($from IS NULL OR date_text >= $from) AND ($to IS NULL OR date_text <= $to)
@@ -297,6 +374,7 @@ public static class Catalog
                     PRAGMA user_version=1;
                     {MediaSchema};
                     CREATE INDEX media_date ON media(date_text);
+                    {PageIndex};
                     COMMIT;
                     """);
                 initialize.ExecuteNonQuery();

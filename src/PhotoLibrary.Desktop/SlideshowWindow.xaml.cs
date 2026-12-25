@@ -16,20 +16,22 @@ public partial class SlideshowWindow : Window
     private readonly string _database, _root;
     private readonly DateOnly? _from, _to;
     private readonly DispatcherTimer _timer = new();
-    private IReadOnlyList<MediaRow> _page = [];
+    private IReadOnlyList<MediaEntry> _page;
     private int _pageOffset = -1, _position;
     private bool _busy, _closed, _atEnd;
     internal bool IsPlaying { get; private set; }
     internal int IntervalSeconds { get; private set; }
-    internal MediaRow? Current { get; private set; }
+    internal MediaEntry? Current { get; private set; }
     internal int Position => _position;
     internal Task DisplayTask { get; private set; } = Task.CompletedTask;
 
     internal SlideshowWindow(string database, string root, DateOnly? from, DateOnly? to,
-        int position, int seconds, bool autoPlay, string? firstPhoto = null)
+        int position, int seconds, bool autoPlay, string? firstPhoto, MediaEntry[] initialPage)
     {
         InitializeComponent();
         _database = database; _root = root; _from = from; _to = to; _position = position;
+        _page = initialPage;
+        if (_page.Count > 0) _pageOffset = position / PageSize * PageSize;
         IntervalSeconds = seconds;
         IntervalInput.Text = seconds.ToString(CultureInfo.InvariantCulture);
         _timer.Interval = TimeSpan.FromSeconds(seconds);
@@ -49,7 +51,7 @@ public partial class SlideshowWindow : Window
     internal static bool TrySeconds(string text, out int seconds) =>
         int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out seconds) && seconds is >= 1 and <= 300;
 
-    private sealed record Frame(int Position, MediaRow Row, BitmapSource Bitmap, long Length, DateTime Modified);
+    private sealed record Frame(int Position, MediaEntry Row, BitmapSource Bitmap, long Length, DateTime Modified);
     private readonly SemaphoreSlim _reader = new(1);
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _ahead;
@@ -85,7 +87,7 @@ public partial class SlideshowWindow : Window
         _ = _next.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
     }
 
-    private static FileInfo Inspect(MediaRow row) => new(Catalog.ResolveMediaPath(row.Root, row.RelativePath));
+    private static FileInfo Inspect(MediaEntry row) => new(Catalog.ResolveMediaPath(row.Root, row.RelativePath));
 
     private static bool Unchanged(Frame frame)
     {
@@ -110,7 +112,12 @@ public partial class SlideshowWindow : Window
                     var offset = target / PageSize * PageSize;
                     if (offset != _pageOffset)
                     {
-                        _page = Catalog.List(_database, _from, _to, PageSize, _root, offset);
+                        var previous = offset == _pageOffset - PageSize;
+                        var anchor = previous ? _page[0] : offset == _pageOffset + PageSize ? _page[^1] : null;
+                        var page = Catalog.Page(_database, _root, _from, _to, PageSize, anchor, previous,
+                            offset: anchor is null ? offset : 0);
+                        if (page.Count == 0) break;
+                        _page = page;
                         _pageOffset = offset;
                     }
                     var index = target - offset;

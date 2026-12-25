@@ -45,7 +45,9 @@
       <StackPanel Orientation="Horizontal" Margin="0,6,0,0" MaxWidth="620" HorizontalAlignment="Left">
         <Button x:Name="DailyFolder" Content="자동 백업 폴더…" Padding="8,4" Click="DailyFolder_Click"/>
         <Button x:Name="DisableDaily" Content="자동 백업 끄기" Padding="8,4" Click="DisableDaily_Click"/>
-        <TextBlock x:Name="DailyStatus" Text="자동 백업 꺼짐" Width="330" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="11"/>
+        <Button x:Name="OptimizeDatabase" Content="검색 최적화…" Padding="8,4" Click="Optimize_Click"
+                ToolTip="기존 사진함 DB를 새 파일에 백업하고 폴더별 날짜 검색을 빠르게 합니다."/>
+        <TextBlock x:Name="DailyStatus" Text="자동 백업 꺼짐" Width="245" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="11"/>
       </StackPanel>
     </StackPanel>
     <Grid Grid.Row="2" Width="620" HorizontalAlignment="Left" Margin="0,0,0,12">
