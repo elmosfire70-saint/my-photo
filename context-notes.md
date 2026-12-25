@@ -1,5 +1,28 @@
 # 결정 기록
 
+## 촬영 위치 배치
+
+기존 상단 지도는 높이 170에 좌우 여백 650/100을 고정했다. 이전 1280×650 합성 화면에서 사진 영역 높이는 약 72였다. 상단 영역을 줄이고 미리보기와 한 묶음으로 지도를 옮긴다. 동일한 MapPane을 재배치하여 핀·확대·온라인 설정을 유지하며, 사진·DB·지도 제공자와 전체 화면 동작은 바꾸지 않는다.
+
+사진 영역이 960 이상이면 사진 오른쪽에 지도와 촬영 정보를 세로로 두고, 나머지는 사진 아래에 나란히 둔다. 1020×650 최소 창에서 세로 2400px 사진을 끝까지 보려면 10%보다 작아야 해 화면 맞춤일 때 필요한 만큼만 최솟값을 내린다. 수동 배율은 창 크기 변경에 맞춰 초기화하지 않는다. DB 관련 명령은 상단 메뉴로 모으고 자동 백업 상태는 계속 노출한다. 1280×650에서 사진 영역은 약 217로 늘었다. 앨범과 타임라인을 함께 펼칠 공간이 생겨 기존 작은 창 검사의 자동 접기 조건을 별도 높이 350에서 재현했다.
+
+아래 명령은 모두 종료 코드 0이다. 1020×650, 1280×900, 1470×650, 1600×960 배치, 촬영 위치 핀·지도 확대·수동 확대 유지, 오프라인 요청 0건과 사진 맞춤을 확인했다. 실제 지도 검사는 개인 사진·좌표 없이 기본 한 화면만 확인했다. VLC에 기존 오디오 형식 및 썸네일 로그가 남아 있다.
+
+    E:/tools/dotnet10/dotnet.exe build src/PhotoLibrary.Desktop -c Release --no-restore
+    E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --map-test test-artifacts/location-map-03
+    E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --map-live-test test-artifacts/location-map-live-03
+    E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --smoke-test test-artifacts/location-smoke-03
+    E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --slideshow-test test-artifacts/location-slideshow-03
+    E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --raw-test test-artifacts/location-raw-03 test-artifacts/phase8-samples
+    E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --iphone-test test-artifacts/location-iphone-03 test-artifacts/iphone-media-final
+
+0.9.1 개인용 MSI를 생성했다. WiX ICE91 제외 검사, SHA256 및 ProductVersion 대조, 아래 게시본 검사와 개발 빌드를 통과했다. SQLite 언어 리소스 경고는 기존과 같다. 실제 계정에 설치·업데이트하지 않았으며 다른 DPI와 마우스 드래그는 수동 확인이 남아 있다.
+
+    ./tools/Build-Installer.ps1 -Dotnet E:/tools/dotnet10/dotnet.exe -Version 0.9.1
+    $env:MYPHOTO_SGIS_ROOT = (Get-Location).Path
+    & './test-artifacts/msi-4b297e5e/app/PhotoLibrary.Desktop.exe' --map-test test-artifacts/location-installed-01
+    E:/tools/dotnet10/dotnet.exe build src/PhotoLibrary.Desktop -c Release -p:RestoreLockedMode=true
+
 ## 9단계 Windows 설치본
 
 현재 사용자용 x64 패키지를 만들고 설치 대상에서 개인 DB·캐시·원본·시험 자료를 제외한다. 영상 태그에는 해시를 고정한 ffprobe만 필요하다. SGIS 원본과 개발용 Python 환경은 기존 결정대로 번들에 넣지 않는다.

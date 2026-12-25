@@ -59,6 +59,7 @@ public partial class MainWindow : Window
     private string? _timelineKey = "all";
     private sealed record TimelineChoice(string Key, DateTime? From, DateTime? To);
     private Point? _dragStart;
+    private bool _fitToWindow;
     private double _dragHorizontal, _dragVertical;
     internal Task PreviewTask { get; private set; } = Task.CompletedTask;
     internal Task QueryTask => _queryTask;
@@ -67,6 +68,8 @@ public partial class MainWindow : Window
     public MainWindow(string database, bool onlineMaps = false, string? backupSettings = null, bool checkStartup = false)
     {
         InitializeComponent();
+        Workspace.SizeChanged += (_, e) => ArrangeLocation(e.NewSize);
+        Viewer.SizeChanged += (_, _) => { if (_fitToWindow) FitPreview(); };
         VideoPanel.LiveFinished += ReturnToStill;
         Sidebar.SizeChanged += (_, e) =>
         {
@@ -597,16 +600,35 @@ public partial class MainWindow : Window
         ImageTools.IsEnabled = true;
     }
 
+    private void ArrangeLocation(Size size)
+    {
+        // 사진 너비가 620 이상 남을 때만 지도와 정보를 오른쪽에 세로로 배치합니다.
+        var side = size.Width >= 960;
+        MapColumn.Width = new GridLength(side ? 0.5 : 0.8, GridUnitType.Star);
+        DetailsRow.Height = side ? new GridLength(0.8, GridUnitType.Star)
+            : new GridLength(Math.Clamp(size.Height * 0.34, 158, 260));
+        Grid.SetColumnSpan(MediaArea, side ? 1 : 2);
+        Grid.SetRowSpan(MediaArea, side ? 2 : 1);
+        Grid.SetRow(MapPanel, side ? 1 : 2);
+        Grid.SetColumn(Details, side ? 1 : 0);
+        Details.Margin = side ? new Thickness(0, 12, 0, 0) : new Thickness(0, 0, 12, 0);
+        MediaArea.Margin = side ? new Thickness(0, 0, 12, 0) : new Thickness(0);
+    }
+
     internal void FitPreview()
     {
         if (Preview.Source is not BitmapSource bitmap) return;
-        Zoom.Value = Math.Clamp(100 * Math.Min(Math.Max(1, Viewer.ViewportWidth - 20) / bitmap.PixelWidth,
-            Math.Max(1, Viewer.ViewportHeight - 20) / bitmap.PixelHeight), 10, 800);
+        var fit = 100 * Math.Min(Math.Max(1, Viewer.ActualWidth - 4) / bitmap.PixelWidth,
+            Math.Max(1, Viewer.ActualHeight - 4) / bitmap.PixelHeight);
+        Zoom.Minimum = Math.Min(10, fit);
+        Zoom.Value = Math.Min(fit, Zoom.Maximum);
+        _fitToWindow = true;
         Viewer.ScrollToHome();
     }
     private void Fit_Click(object sender, RoutedEventArgs e) => FitPreview();
     private void Zoom_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
+        _fitToWindow = false;
         if (PreviewScale is not null) PreviewScale.ScaleX = PreviewScale.ScaleY = e.NewValue / 100;
     }
     private void Viewer_MouseWheel(object sender, MouseWheelEventArgs e)

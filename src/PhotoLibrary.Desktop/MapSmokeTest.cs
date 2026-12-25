@@ -101,12 +101,13 @@ internal static class MapSmokeTest
         panel.Online.IsChecked = false;
         panel.Configure(true, Path.Combine(output, "offline-cache"), client, settings);
         await panel.RefreshNowAsync();
-        Check(panel.Online.IsChecked == false && File.ReadAllText(settings) == "off" && handler.Requests == before,
+        Check(panel.Online.IsChecked == false && File.ReadAllText(settings) == "off" && handler.Requests == before
+            && panel.TileStatus.Text.Contains("온라인 지도"),
             "offline persists on reconfiguration, zero HTTP even on cache miss");
         panel.Configure(true, Path.Combine(output, "ui-cache"), client);
         var root = Path.Combine(output, "합성 사진"); Directory.CreateDirectory(root);
         var path = Path.Combine(root, "gps.jpg");
-        using (var image = new MagickImage(MagickColors.CornflowerBlue, 300, 200))
+        using (var image = new MagickImage("gradient:#254778-#93d5cb", 1600, 2400))
         {
             var exif = new ExifProfile();
             exif.SetValue(ExifTag.GPSLatitudeRef, "N"); exif.SetValue(ExifTag.GPSLongitudeRef, "E");
@@ -149,6 +150,7 @@ internal static class MapSmokeTest
         window.PhotoList.SelectedItem = gps; await window.PreviewTask; await panel.RefreshNowAsync();
         panel.TileStatus.Text = "합성 지도 타일 · 실제 지도 아님";
         Capture(window, Path.Combine(output, "map-synthetic.png"));
+        await CheckLayoutAsync(window, output);
         var pending = window.ClassifyAsync();
         window.CancelRegion.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
         await pending;
@@ -184,6 +186,38 @@ internal static class MapSmokeTest
         Check(window.PhotoList.Items.Count == 0, "region filter respects month boundary");
         Check(hashes.All(pair => pair.Value.SequenceEqual(SHA256.HashData(File.ReadAllBytes(pair.Key)))), "synthetic source hashes unchanged");
         File.WriteAllText(Path.Combine(output, "result.txt"), "PASS: map GPS, HTTP caching, projection and UI; fake HTTP only.");
+    }
+
+    private static async Task CheckLayoutAsync(MainWindow window, string output)
+    {
+        var panel = window.MapPanel;
+        var selection = window.PhotoList.SelectedItem;
+        panel.ZoomIn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        var zoom = panel.ZoomLevel;
+        Rect Bounds(FrameworkElement e) => new(e.TranslatePoint(new Point(), window.Workspace), e.RenderSize);
+        foreach (var (width, height, side) in new[] { (1600, 960, true), (1470, 650, true), (1020, 650, false), (1280, 900, false) })
+        {
+            window.Width = width;
+            window.Height = height;
+            await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            window.UpdateLayout();
+            await panel.RefreshNowAsync();
+            panel.TileStatus.Text = "합성 지도 타일 · 실제 지도 아님";
+            Capture(window, Path.Combine(output, $"layout-{width}.png"));
+            var map = Bounds(panel);
+            var photo = Bounds(window.Viewer);
+            var info = Bounds(window.Details);
+            Check((side ? map.Left > photo.Right && info.Top > map.Bottom : map.Top > photo.Bottom && info.Right < map.Left)
+                && panel.Surface.ActualHeight >= 90 && photo.Height >= 150 && window.InfoScroll.ActualHeight >= 60
+                && window.Correction.ActualWidth >= 115 && Bounds(panel.ZoomOut).Bottom < Bounds(panel.TileStatus).Top,
+                $"photo layout {width}: photo {photo}, map {map}, details {info}, surface {panel.Surface.ActualHeight}");
+            Check(panel.HasMarker && panel.ZoomLevel == zoom && panel.VisibleTileCount > 0
+                && ReferenceEquals(selection, window.PhotoList.SelectedItem), "resize preserves selection and map zoom");
+            if (width == 1280) Check(window.Zoom.Value == 24, "resize preserves manual zoom");
+            else Check(window.Viewer.ScrollableHeight == 0 && window.Viewer.ScrollableWidth == 0, "photo fits after resize");
+            if (width == 1020) window.Zoom.Value = 24;
+        }
+        window.FitPreview();
     }
 
     private static void Capture(Window window, string path)

@@ -196,10 +196,17 @@ internal static class UiSmokeTest
         window.Height = window.MinHeight;
         await IdleAsync(window);
         Capture(window, Path.Combine(output, "compact.png"));
+        Check(window.Viewer.ActualHeight >= 200 && window.Viewer.ScrollableHeight == 0,
+            "compact photo fits above map without cropping");
         Check(window.PhotoList.ActualHeight >= 82, "small window fits a full result and header");
+        // 상단 두 줄 배치에서는 최소 창에도 두 필터가 들어가므로 더 좁은 가용 높이도 검사합니다.
+        window.Sidebar.MaxHeight = 350;
+        await IdleAsync(window);
+        Check(!window.TimelinePanel.IsExpanded, "constrained sidebar collapses timeline first");
         window.TimelinePanel.IsExpanded = true;
         await IdleAsync(window);
         Check(window.PhotoList.ActualHeight >= 82 && !window.CollectionsPanel.IsExpanded, "compact timeline leaves results visible");
+        window.Sidebar.ClearValue(FrameworkElement.MaxHeightProperty);
         window.Height = height;
         await IdleAsync(window);
         window.CollectionsPanel.IsExpanded = true;

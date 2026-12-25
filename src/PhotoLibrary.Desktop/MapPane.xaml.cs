@@ -56,7 +56,7 @@ public partial class MapPane : UserControl, IDisposable
     internal void SetPhoto(MediaRow? row)
     {
         _point = null;
-        var label = "사진 위치 · 사진을 선택하세요.";
+        var label = "촬영 위치 · 사진을 선택하세요.";
         if (row is not null)
         {
             var gps = GpsMetadata.Read(row.ExifJson);
@@ -74,7 +74,7 @@ public partial class MapPane : UserControl, IDisposable
                 else
                 {
                     _point = coordinates;
-                    label = FormattableString.Invariant($"GPS {coordinates.Latitude:F5}, {coordinates.Longitude:F5} · {(known ? "원본 좌표" : "참고 위치(기준 미확인)")}");
+                    label = FormattableString.Invariant($"{(known ? "촬영 위치" : "기준 미확인")} · {coordinates.Latitude:F5}, {coordinates.Longitude:F5}");
                 }
             }
         }
@@ -141,7 +141,8 @@ public partial class MapPane : UserControl, IDisposable
         }));
         if (!_disposed && version == _version)
             TileStatus.Text = failed == 0 ? $"지도 {_zoom}단계 · 드래그 이동 / 휠 확대"
-                : online ? "일부 지도 연결 실패 · 사진 보기는 계속할 수 있습니다." : "온라인 꺼짐 · 일부 지도 캐시 없음";
+                : online ? "지도 연결 실패 · 사진은 계속 볼 수 있습니다."
+                : VisibleTileCount == 0 ? "배경을 보려면 아래 온라인 지도를 켜세요." : "오프라인 · 일부 지도만 표시";
     }
 
     private void ChangeZoom(int delta) { _zoom = Math.Clamp(_zoom + delta, 2, 18); Queue(); }

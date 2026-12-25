@@ -12,52 +12,55 @@
     </Style>
     <Style TargetType="DatePicker"><Setter Property="Width" Value="145"/><Setter Property="Margin" Value="0,0,8,0"/></Style>
   </Window.Resources>
-  <Grid x:Name="LayoutRoot" Margin="22">
+  <Grid x:Name="LayoutRoot" Margin="16,12">
     <Grid.RowDefinitions>
-      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
-    <DockPanel Margin="0,0,0,18">
-      <TextBlock Text="내 사진함" FontSize="29" FontWeight="Bold"/>
-      <TextBlock Text="원본은 그대로 · 내 PC에서 탐색" Margin="20,12,0,0" Foreground="#50627A"/>
-      <Border Background="#DDEFEA" CornerRadius="5" Padding="12,7" HorizontalAlignment="Right">
+    <DockPanel Margin="0,0,0,10">
+      <TextBlock Text="내 사진함" FontSize="24" FontWeight="Bold" Margin="0,0,22,0"/>
+      <Button x:Name="ChooseFolder" Content="폴더 선택…" Click="ChooseFolder_Click" Background="#2356A8" Foreground="White"/>
+      <Button x:Name="Rescan" Content="다시 수집" Click="Rescan_Click" IsEnabled="False"/>
+      <Button x:Name="CancelScan" Content="수집 취소" Click="CancelScan_Click" IsEnabled="False"/>
+      <Border Background="White" BorderBrush="#CDD6E4" BorderThickness="1">
+        <Menu Background="Transparent" VerticalAlignment="Center" FontSize="13">
+          <MenuItem Header="DB 관리 ▾" Padding="12,5">
+            <MenuItem x:Name="ChooseDatabase" Header="DB 위치…" Click="ChooseDatabase_Click"/>
+            <MenuItem x:Name="OptimizeDatabase" Header="검색 최적화…" Click="Optimize_Click"
+                      ToolTip="기존 DB를 백업하고 Live Photo와 사진 정리 기능을 추가합니다."/>
+            <Separator/>
+            <MenuItem x:Name="BackupDatabase" Header="DB 백업…" Click="BackupDatabase_Click" ToolTip="사진 원본이 아닌 사진함 DB를 새 파일에 백업합니다."/>
+            <MenuItem x:Name="RestoreButton" Header="DB 복원…" Click="Restore_Click"/>
+            <MenuItem x:Name="UndoRestore" Header="이전 DB" Click="Undo_Click" IsEnabled="False"/>
+            <Separator/>
+            <MenuItem x:Name="DailyFolder" Header="자동 백업 폴더…" Click="DailyFolder_Click"/>
+            <MenuItem x:Name="DisableDaily" Header="자동 백업 끄기" Click="DisableDaily_Click"/>
+          </MenuItem>
+        </Menu>
+      </Border>
+      <Border DockPanel.Dock="Right" Background="#DDEFEA" CornerRadius="5" Padding="12,6" VerticalAlignment="Center">
         <TextBlock Text="원본 보호" Foreground="#18644E" FontWeight="Bold"/>
       </Border>
+      <TextBlock x:Name="DailyStatus" Text="자동 백업 꺼짐" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                 TextAlignment="Right" FontSize="12" Foreground="#50627A" Margin="12,0"/>
     </DockPanel>
-    <StackPanel Grid.Row="1" Margin="0,0,0,12">
-      <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-        <Button x:Name="ChooseFolder" Content="폴더 선택…" Click="ChooseFolder_Click" Background="#2356A8" Foreground="White"/>
-        <Button x:Name="ChooseDatabase" Content="DB 위치…" Click="ChooseDatabase_Click"/>
-        <Button x:Name="Rescan" Content="다시 수집" Click="Rescan_Click" IsEnabled="False"/>
-        <Button x:Name="CancelScan" Content="수집 취소" Click="CancelScan_Click" IsEnabled="False"/>
-        <Button x:Name="BackupDatabase" Content="DB 백업…" Click="BackupDatabase_Click" ToolTip="사진 원본이 아닌 사진함 DB를 새 파일에 백업합니다."/>
-        <Button x:Name="RestoreButton" Content="DB 복원…" Padding="7,6" Click="Restore_Click"/>
-        <Button x:Name="UndoRestore" Content="이전 DB" Padding="7,6" Click="Undo_Click" IsEnabled="False"/>
-      </StackPanel>
-      <StackPanel x:Name="Filters" Orientation="Horizontal">
+    <DockPanel Grid.Row="1" Margin="0,0,0,12">
+      <StackPanel x:Name="Filters" Orientation="Horizontal" DockPanel.Dock="Right">
         <Label Content="시작일" Target="{Binding ElementName=FromDate}"/>
         <DatePicker x:Name="FromDate" AutomationProperties.Name="시작일"/>
         <Label Content="종료일" Target="{Binding ElementName=ToDate}"/>
         <DatePicker x:Name="ToDate" AutomationProperties.Name="종료일"/>
         <Button x:Name="ApplyFilter" Content="기간 적용" Click="Apply_Click"/>
-        <Button x:Name="ClearFilter" Content="전체 날짜" Click="Clear_Click"/>
+        <Button x:Name="ClearFilter" Content="전체 날짜" Click="Clear_Click" Margin="0"/>
       </StackPanel>
-      <StackPanel Orientation="Horizontal" Margin="0,6,0,0" MaxWidth="620" HorizontalAlignment="Left">
-        <Button x:Name="DailyFolder" Content="자동 백업 폴더…" Padding="8,4" Click="DailyFolder_Click"/>
-        <Button x:Name="DisableDaily" Content="자동 백업 끄기" Padding="8,4" Click="DisableDaily_Click"/>
-        <Button x:Name="OptimizeDatabase" Content="검색 최적화…" Padding="8,4" Click="Optimize_Click"
-                ToolTip="기존 DB를 백업하고 Live Photo와 사진 정리 기능을 추가합니다."/>
-        <TextBlock x:Name="DailyStatus" Text="자동 백업 꺼짐" Width="245" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="11"/>
-      </StackPanel>
-    </StackPanel>
-    <Grid Grid.Row="2" Width="620" HorizontalAlignment="Left" Margin="0,0,0,12">
-      <TextBlock x:Name="FolderLabel" Text="사진 폴더를 선택하세요. 자동 검색하거나 원본을 수정하지 않습니다."
-                 TextTrimming="CharacterEllipsis" Foreground="#50627A"/>
-      <ComboBox x:Name="RecoveredRoots" Visibility="Collapsed" SelectionChanged="RecoveredRoot_Changed"
-                AutomationProperties.Name="복구한 등록 폴더" ToolTip="재수집 없이 DB에 저장된 폴더를 봅니다."/>
-    </Grid>
-    <local:MapPane x:Name="MapPanel" Grid.Row="0" Grid.RowSpan="3" Height="170" Margin="650,0,100,10" VerticalAlignment="Top"/>
-    <Grid Grid.Row="3">
+      <Grid VerticalAlignment="Center" Margin="0,0,12,0">
+        <TextBlock x:Name="FolderLabel" Text="사진 폴더를 선택하세요. 원본은 변경하지 않습니다."
+                   TextTrimming="CharacterEllipsis" Foreground="#50627A" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        <ComboBox x:Name="RecoveredRoots" Visibility="Collapsed" SelectionChanged="RecoveredRoot_Changed"
+                  AutomationProperties.Name="복구한 등록 폴더" ToolTip="재수집 없이 DB에 저장된 폴더를 봅니다."/>
+      </Grid>
+    </DockPanel>
+    <Grid Grid.Row="2">
       <Grid.ColumnDefinitions><ColumnDefinition Width="410" MinWidth="280"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <Border Background="White" Padding="12" BorderBrush="#DEE4ED" BorderThickness="1" CornerRadius="6">
         <DockPanel x:Name="Sidebar">
@@ -121,43 +124,62 @@
           </DataGrid>
         </DockPanel>
       </Border>
-      <Border Grid.Column="2" Background="White" Padding="14" BorderBrush="#DEE4ED" BorderThickness="1" CornerRadius="6">
-        <Grid>
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="150"/></Grid.RowDefinitions>
-          <WrapPanel x:Name="ImageTools" Margin="0,0,0,12">
-            <TextBlock Text="미리보기" FontSize="18" FontWeight="Bold" Margin="0,0,18,0"/>
+      <Border Grid.Column="2" Background="White" Padding="12" BorderBrush="#DEE4ED" BorderThickness="1" CornerRadius="6">
+        <Grid x:Name="Workspace">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition x:Name="MapColumn" Width="0.8*" MinWidth="260" MaxWidth="440"/>
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+            <RowDefinition x:Name="DetailsRow" Height="185"/>
+          </Grid.RowDefinitions>
+          <WrapPanel x:Name="ImageTools" Grid.ColumnSpan="2" Margin="0,0,0,10">
+            <TextBlock Text="미리보기" FontSize="17" FontWeight="Bold" Margin="0,0,16,0"/>
             <Button Content="화면 맞춤" Click="Fit_Click" Padding="10,4"/>
             <TextBlock Text="확대" VerticalAlignment="Center" Margin="8,0"/>
-            <Slider x:Name="Zoom" Minimum="10" Maximum="800" Value="100" Width="140" ValueChanged="Zoom_ValueChanged"
+            <Slider x:Name="Zoom" Minimum="10" Maximum="800" Value="100" Width="116" ValueChanged="Zoom_ValueChanged"
                     VerticalAlignment="Center" AutomationProperties.Name="미리보기 확대율"/>
-            <TextBlock Text="{Binding ElementName=Zoom, Path=Value, StringFormat={}{0:0}%}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-            <Button x:Name="FullScreen" Content="사진 전체 화면 (F11)" Click="FullScreen_Click" Padding="10,4" Margin="12,0,8,0"/>
-            <Button x:Name="Slideshow" Content="슬라이드쇼" Click="Slideshow_Click" Padding="10,4"/>
-            <TextBlock Text="간격(초)" VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <TextBox x:Name="SlideInterval" Text="5" Width="44" VerticalContentAlignment="Center"
-                     ToolTip="1~300초의 정수" AutomationProperties.Name="슬라이드쇼 간격 초"/>
+            <TextBlock Text="{Binding ElementName=Zoom, Path=Value, StringFormat={}{0:0}%}" VerticalAlignment="Center" Width="40" Margin="8,0,0,0"/>
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="FullScreen" Content="사진 전체 화면 (F11)" Click="FullScreen_Click" Padding="10,4"/>
+              <Button x:Name="Slideshow" Content="슬라이드쇼" Click="Slideshow_Click" Padding="10,4"/>
+              <TextBlock Text="간격(초)" VerticalAlignment="Center" Margin="0,0,6,0"/>
+              <TextBox x:Name="SlideInterval" Text="5" Width="44" VerticalContentAlignment="Center"
+                       ToolTip="1~300초의 정수" AutomationProperties.Name="슬라이드쇼 간격 초"/>
+            </StackPanel>
           </WrapPanel>
-          <ScrollViewer x:Name="Viewer" Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                        Background="#152238" PreviewMouseWheel="Viewer_MouseWheel">
-            <Image x:Name="Preview" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top"
-                   MouseLeftButtonDown="Preview_MouseDown" MouseMove="Preview_MouseMove" MouseLeftButtonUp="Preview_MouseUp">
-              <Image.LayoutTransform><ScaleTransform x:Name="PreviewScale" ScaleX="1" ScaleY="1"/></Image.LayoutTransform>
-            </Image>
-          </ScrollViewer>
-          <local:VideoPane x:Name="VideoPanel" Grid.Row="1" Visibility="Collapsed"/>
-          <DockPanel Grid.Row="2">
-            <Button x:Name="LiveButton" Content="▶ LIVE 재생" Visibility="Collapsed" Click="Live_Click"
-                    Background="#146557" Foreground="White" Padding="10,4" Margin="0,4,10,4"
-                    ToolTip="같은 Apple 식별자로 연결된 영상입니다. 원본과 사진 선택은 유지됩니다."/>
-            <TextBlock x:Name="PreviewHint" Text="사진을 선택하세요. 드래그 이동 · Ctrl+휠 확대" Foreground="#65758A" Margin="0,9,0,9" TextWrapping="Wrap"/>
+          <DockPanel x:Name="MediaArea" Grid.Row="1" Grid.ColumnSpan="2">
+            <DockPanel DockPanel.Dock="Bottom">
+              <Button x:Name="LiveButton" Content="▶ LIVE 재생" Visibility="Collapsed" Click="Live_Click"
+                      Background="#146557" Foreground="White" Padding="10,4" Margin="0,4,10,4"
+                      ToolTip="같은 Apple 식별자로 연결된 영상입니다. 원본과 사진 선택은 유지됩니다."/>
+              <TextBlock x:Name="PreviewHint" Text="사진을 선택하세요. 드래그 이동 · Ctrl+휠 확대" Foreground="#65758A" Margin="0,7"
+                         TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            </DockPanel>
+            <Grid>
+              <ScrollViewer x:Name="Viewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                            Background="#152238" PreviewMouseWheel="Viewer_MouseWheel">
+                <Image x:Name="Preview" Stretch="Fill" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       MouseLeftButtonDown="Preview_MouseDown" MouseMove="Preview_MouseMove" MouseLeftButtonUp="Preview_MouseUp">
+                  <Image.LayoutTransform><ScaleTransform x:Name="PreviewScale" ScaleX="1" ScaleY="1"/></Image.LayoutTransform>
+                </Image>
+              </ScrollViewer>
+              <local:VideoPane x:Name="VideoPanel" Visibility="Collapsed"/>
+            </Grid>
           </DockPanel>
-          <DockPanel Grid.Row="3" Background="#F5F7FA" LastChildFill="True">
-            <WrapPanel DockPanel.Dock="Bottom" Margin="6,2">
-              <DatePicker x:Name="Correction" AutomationProperties.Name="사진함 보정 날짜"/>
-              <Button x:Name="SaveDate" Content="날짜 보정" Padding="8,4" Click="Correct_Click" IsEnabled="False" ToolTip="시각은 유지하고 사진함 DB의 날짜만 바꿉니다."/>
-              <Button x:Name="ResetDate" Content="보정 해제" Padding="8,4" Click="Correct_Click" IsEnabled="False"/>
-              <Button x:Name="EditOrganization" Content="앨범 · 별점 · 태그…" Click="Organize_Click" Padding="9,4" IsEnabled="False" Background="#2356A8" Foreground="White"/>
-            </WrapPanel>
+          <local:MapPane x:Name="MapPanel" Grid.Column="1" Grid.Row="2" AutomationProperties.Name="촬영 위치"/>
+          <DockPanel x:Name="Details" Grid.Row="2" Background="#F5F7FA" Margin="0,0,12,0">
+            <StackPanel DockPanel.Dock="Bottom" Margin="8,4,8,8">
+              <DockPanel>
+                <Button x:Name="ResetDate" DockPanel.Dock="Right" Content="해제" Padding="5,4" Margin="4,0,0,0" Click="Correct_Click" IsEnabled="False"
+                        AutomationProperties.Name="날짜 보정 해제" ToolTip="날짜 보정을 해제하고 원래 날짜로 돌아갑니다."/>
+                <Button x:Name="SaveDate" DockPanel.Dock="Right" Content="날짜 보정" Padding="5,4" Margin="4,0,0,0" Click="Correct_Click" IsEnabled="False" ToolTip="시각은 유지하고 사진함 DB의 날짜만 바꿉니다."/>
+                <DatePicker x:Name="Correction" Width="Auto" Margin="0" AutomationProperties.Name="사진함 보정 날짜"/>
+              </DockPanel>
+              <Button x:Name="EditOrganization" Content="앨범 · 별점 · 태그…" Click="Organize_Click" Padding="9,4" Margin="0,5,0,0"
+                      IsEnabled="False" Background="#2356A8" Foreground="White"/>
+            </StackPanel>
             <ScrollViewer VerticalScrollBarVisibility="Auto" x:Name="InfoScroll">
               <StackPanel>
                 <TextBox x:Name="Metadata" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent"
@@ -171,7 +193,7 @@
         </Grid>
       </Border>
     </Grid>
-    <DockPanel x:Name="StatusBar" Grid.Row="4" Margin="0,12,0,0">
+    <DockPanel x:Name="StatusBar" Grid.Row="3" Margin="0,8,0,0">
       <Button DockPanel.Dock="Right" x:Name="CancelRegion" Content="분석 취소 (Esc)" Visibility="Collapsed" Click="CancelRegion_Click" Padding="8,3"/>
       <TextBlock x:Name="Status" Text="준비됨 · 클라우드 업로드 없음" TextWrapping="Wrap" VerticalAlignment="Center"/>
     </DockPanel>
