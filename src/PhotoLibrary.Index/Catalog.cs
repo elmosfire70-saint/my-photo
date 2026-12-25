@@ -9,7 +9,7 @@ namespace PhotoLibrary.Index;
 public sealed record ScanResult(int Written, int Skipped, int Errors);
 public sealed record MonthSummary(string Month, long Count, long EstimatedCount, long ErrorCount);
 public sealed record MediaEntry(string Root, string RelativePath, string DateText, string DateSource,
-    long? Width, long? Height, string? Error, long Length, long ModifiedTicks);
+    long? Width, long? Height, string? Error, long Length, long ModifiedTicks, int Stars = 0, bool Favorite = false);
 public sealed record MediaRow(string Root, string RelativePath, string DateText, string DateSource,
     string? Offset, long? Width, long? Height, string ExifJson, string ProfilesJson, string? Error,
     string? OriginalDate = null, string? OriginalSource = null, string? Region = null);
@@ -32,10 +32,11 @@ public static partial class Catalog
         ALTER TABLE media ADD COLUMN region TEXT;
         PRAGMA user_version=2;
         """;
-    private static bool Enhanced(SqliteConnection connection)
+    private static bool Enhanced(SqliteConnection connection) => SchemaVersion(connection) >= 2;
+    private static int SchemaVersion(SqliteConnection connection)
     {
         using var version = Command(connection, "PRAGMA user_version");
-        return Convert.ToInt32(version.ExecuteScalar()) == 2;
+        return Convert.ToInt32(version.ExecuteScalar());
     }
     private const string PageIndex = "CREATE INDEX media_page ON media(root,date_text DESC,relative_path ASC)";
     private static readonly HashSet<string> Supported = new(StringComparer.OrdinalIgnoreCase)
@@ -191,36 +192,60 @@ public static partial class Catalog
     public static bool Optimize(string database, string backup)
     {
         using var connection = Open(Path.GetFullPath(database), create: false, verify: true);
-        var enhanced = Enhanced(connection);
         using var transaction = connection.BeginTransaction(deferred: false);
+        using var version = Command(connection, "PRAGMA user_version");
+        version.Transaction = transaction;
+        var current = Convert.ToInt32(version.ExecuteScalar());
         using var index = Command(connection, "SELECT sql FROM sqlite_schema WHERE name='media_page'");
         index.Transaction = transaction;
         var sql = index.ExecuteScalar() as string;
         if (sql is not null)
         {
             if (sql != PageIndex) throw new IOException("기존 검색 인덱스 구조가 다릅니다.");
-            if (enhanced) return false;
+            if (current == 3) return false;
         }
         // 쓰기 예약을 유지한 채 별도 읽기 연결에서 같은 시점의 백업을 검증한다.
         Backup(database, backup);
         Inspect(backup);
-        index.CommandText = (sql is null ? PageIndex + ";" : "") + (enhanced ? "" : Upgrade);
+        index.CommandText = (sql is null ? PageIndex + ";" : "") + (current < 2 ? Upgrade : "")
+            + (current < 3 ? CollectionsUpgrade : "");
         index.ExecuteNonQuery();
         transaction.Commit();
         return true;
     }
 
     public static IReadOnlyList<MediaEntry> Page(string database, string root, DateOnly? from, DateOnly? to,
-        int limit, MediaEntry? anchor = null, bool previous = false, int offset = 0, string region = "")
+        int limit, MediaEntry? anchor = null, bool previous = false, int offset = 0, string region = "",
+        CollectionFilter? filter = null)
     {
         if (limit is < 1 or > 1000 || offset < 0) throw new ArgumentOutOfRangeException();
         if (from > to) throw new ArgumentException("시작일은 종료일보다 늦을 수 없습니다.");
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         using var connection = Open(Path.GetFullPath(database), create: false);
-        using var command = Command(connection, """
-            SELECT root,relative_path,date_text,date_source,width,height,error,length,modified_ticks
-            FROM media WHERE root=$root
+        filter ??= new();
+        var columns = SchemaVersion(connection) == 3 ? "stars,favorite" : "0,0";
+        using var command = Command(connection, $"""
+            SELECT root,relative_path,date_text,date_source,width,height,error,length,modified_ticks,{columns}
+            FROM media WHERE 1
             """, ("$root", root), ("$limit", limit), ("$offset", offset));
+        if (!filter.AllFolders) command.CommandText += " AND root=$root";
+        if (filter.MinimumStars is < 0 or > 5) throw new ArgumentOutOfRangeException(nameof(filter));
+        if (filter.MinimumStars != 0 || filter.FavoritesOnly || filter.Album != "" || filter.Tag != "")
+        {
+            RequireCollections(connection);
+            if (filter.FavoritesOnly) command.CommandText += " AND favorite=1";
+            if (filter.MinimumStars > 0)
+            {
+                command.CommandText += " AND stars >= $stars";
+                command.Parameters.AddWithValue("$stars", filter.MinimumStars);
+            }
+            foreach (var (kind, name) in new[] { (0, filter.Album), (1, filter.Tag) })
+            {
+                if (name.Length == 0) continue;
+                command.CommandText += $" AND (root,relative_path) IN (SELECT root,relative_path FROM labels WHERE kind={kind} AND name=$name{kind})";
+                command.Parameters.AddWithValue($"$name{kind}", name.Trim());
+            }
+        }
         if (region.Length != 0)
         {
             RequireEnhanced(connection);
@@ -229,11 +254,14 @@ public static partial class Catalog
         }
         if (anchor is not null)
         {
-            if (offset != 0 || !StringComparer.OrdinalIgnoreCase.Equals(root, anchor.Root))
+            if (offset != 0 || !filter.AllFolders && !StringComparer.OrdinalIgnoreCase.Equals(root, anchor.Root))
                 throw new ArgumentException("페이지 기준과 폴더 또는 위치가 일치하지 않습니다.");
+            var key = filter.AllFolders ? "(root,relative_path)" : "relative_path";
+            var boundary = filter.AllFolders ? "($folder,$path)" : "$path";
+            if (filter.AllFolders) command.Parameters.AddWithValue("$folder", anchor.Root);
             command.CommandText += previous
-                ? " AND date_text >= $date AND (date_text > $date OR relative_path < $path)"
-                : " AND date_text <= $date AND (date_text < $date OR relative_path > $path)";
+                ? $" AND date_text >= $date AND (date_text > $date OR {key} < {boundary})"
+                : $" AND date_text <= $date AND (date_text < $date OR {key} > {boundary})";
             command.Parameters.AddWithValue("$date", anchor.DateText);
             command.Parameters.AddWithValue("$path", anchor.RelativePath);
         }
@@ -247,13 +275,14 @@ public static partial class Catalog
             command.CommandText += " AND date_text <= $to";
             command.Parameters.AddWithValue("$to", last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "T23:59:59.9999999");
         }
-        command.CommandText += previous ? " ORDER BY date_text ASC,relative_path DESC" : " ORDER BY date_text DESC,relative_path ASC";
+        command.CommandText += previous ? " ORDER BY date_text ASC,root DESC,relative_path DESC" : " ORDER BY date_text DESC,root,relative_path";
         command.CommandText += " LIMIT $limit OFFSET $offset";
         using var reader = command.ExecuteReader();
         var rows = new List<MediaEntry>(limit);
         while (reader.Read()) rows.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2),
             reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetInt64(5),
-            reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetInt64(7), reader.GetInt64(8)));
+            reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetInt64(7), reader.GetInt64(8),
+            reader.GetInt32(9), reader.GetBoolean(10)));
         if (previous) rows.Reverse();
         return rows;
     }
@@ -298,15 +327,15 @@ public static partial class Catalog
         return rows;
     }
 
-    public static IReadOnlyList<MonthSummary> Months(string database, string root)
+    public static IReadOnlyList<MonthSummary> Months(string database, string root, bool allFolders = false)
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         using var connection = Open(Path.GetFullPath(database), create: false);
-        using var command = Command(connection, """
+        using var command = Command(connection, $"""
             SELECT substr(date_text,1,7) AS month,COUNT(*),
                 SUM(CASE WHEN date_source='file-modified-utc-estimated' THEN 1 ELSE 0 END),
                 SUM(CASE WHEN error IS NOT NULL THEN 1 ELSE 0 END)
-            FROM media WHERE root=$root GROUP BY month ORDER BY month DESC
+            FROM media {(allFolders ? "" : "WHERE root=$root")} GROUP BY month ORDER BY month DESC
             """, ("$root", root));
         using var reader = command.ExecuteReader();
         var months = new List<MonthSummary>();
@@ -354,9 +383,25 @@ public static partial class Catalog
         using var connection = Open(Path.GetFullPath(database), create: false);
         using var schema = Command(connection, "SELECT sql FROM sqlite_schema WHERE name='media' AND type='table'");
         static string Normalize(string sql) => string.Join(" ", sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        using var extras = Command(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('media','sqlite_stat1','sqlite_stat4'))");
-        var enhanced = Enhanced(connection);
+        var version = SchemaVersion(connection);
+        var enhanced = version >= 2;
+        using var extras = Command(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('media','sqlite_stat1','sqlite_stat4','labels'))");
         var expected = enhanced ? MediaSchema.Replace("PRIMARY KEY", "extractor INTEGER NOT NULL DEFAULT 0, original_date TEXT, original_source TEXT, region TEXT, PRIMARY KEY") : MediaSchema;
+        using var labels = Command(connection, "SELECT sql FROM sqlite_schema WHERE name='labels' AND type='table'");
+        if (version == 3)
+        {
+            expected = expected.Replace("PRIMARY KEY", "stars INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0, PRIMARY KEY");
+            if (labels.ExecuteScalar() is not string table || Normalize(table) != Normalize(LabelsSchema))
+                throw new IOException("앨범·태그 구조가 일치하지 않습니다.");
+            using var invalidLabels = Command(connection, """
+                SELECT 1 FROM labels WHERE name='' OR length(name)>80 OR instr(name,',')>0
+                UNION ALL SELECT 1 FROM media WHERE stars NOT IN (0,1,2,3,4,5) OR favorite NOT IN (0,1) LIMIT 1
+                """);
+            using var foreignKeys = Command(connection, "PRAGMA foreign_key_check");
+            if (invalidLabels.ExecuteScalar() is not null || foreignKeys.ExecuteScalar() is not null)
+                throw new IOException("사진 정리 정보가 손상되었습니다.");
+        }
+        else if (labels.ExecuteScalar() is not null) throw new IOException("지원하지 않는 앨범 구조입니다.");
         if (schema.ExecuteScalar() is not string definition || Normalize(definition) != Normalize(expected)
             || Convert.ToInt64(extras.ExecuteScalar()) != 0)
             throw new IOException("사진함 테이블 구조가 일치하지 않습니다.");
@@ -424,7 +469,7 @@ public static partial class Catalog
             using var version = Command(connection, "PRAGMA user_version");
             if (existed || !create)
             {
-                if (Convert.ToInt32(identity.ExecuteScalar()) != ApplicationId || Convert.ToInt32(version.ExecuteScalar()) is not (1 or 2))
+                if (Convert.ToInt32(identity.ExecuteScalar()) != ApplicationId || Convert.ToInt32(version.ExecuteScalar()) is not (1 or 2 or 3))
                     throw new IOException("Not a supported photo catalog; existing database was not modified.");
             }
             else
@@ -437,6 +482,7 @@ public static partial class Catalog
                     CREATE INDEX media_date ON media(date_text);
                     {PageIndex};
                     {Upgrade}
+                    {CollectionsUpgrade}
                     COMMIT;
                     """);
                 initialize.ExecuteNonQuery();

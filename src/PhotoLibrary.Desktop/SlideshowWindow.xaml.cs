@@ -14,6 +14,7 @@ public partial class SlideshowWindow : Window
 {
     private const int PageSize = 200;
     private readonly string _database, _root, _region;
+    private readonly CollectionFilter _collection;
     private readonly DateOnly? _from, _to;
     private readonly DispatcherTimer _timer = new();
     private IReadOnlyList<MediaEntry> _page;
@@ -26,12 +27,13 @@ public partial class SlideshowWindow : Window
     internal Task DisplayTask { get; private set; } = Task.CompletedTask;
 
     internal SlideshowWindow(string database, string root, DateOnly? from, DateOnly? to,
-        int position, int seconds, bool autoPlay, string? firstPhoto, MediaEntry[] initialPage, string region)
+        int position, int seconds, bool autoPlay, MediaEntry? firstPhoto, MediaEntry[] initialPage, string region, CollectionFilter collection)
     {
         InitializeComponent();
         _database = database; _root = root; _from = from; _to = to; _position = position;
         _page = initialPage;
         _region = region;
+        _collection = collection;
         if (_page.Count > 0) _pageOffset = position / PageSize * PageSize;
         IntervalSeconds = seconds;
         IntervalInput.Text = seconds.ToString(CultureInfo.InvariantCulture);
@@ -100,7 +102,7 @@ public partial class SlideshowWindow : Window
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private async Task<Frame?> PrepareAsync(int target, int direction, CancellationToken token, string? requiredPhoto = null)
+    private async Task<Frame?> PrepareAsync(int target, int direction, CancellationToken token, MediaEntry? requiredPhoto = null)
     {
         await _reader.WaitAsync(token);
         try
@@ -116,7 +118,7 @@ public partial class SlideshowWindow : Window
                         var previous = offset == _pageOffset - PageSize;
                         var anchor = previous ? _page[0] : offset == _pageOffset + PageSize ? _page[^1] : null;
                         var page = Catalog.Page(_database, _root, _from, _to, PageSize, anchor, previous,
-                            offset: anchor is null ? offset : 0, region: _region);
+                            offset: anchor is null ? offset : 0, region: _region, filter: _collection);
                         if (page.Count == 0) break;
                         _page = page;
                         _pageOffset = offset;
@@ -124,7 +126,7 @@ public partial class SlideshowWindow : Window
                     var index = target - offset;
                     if (index >= _page.Count) break;
                     var row = _page[index];
-                    if (requiredPhoto is not null && row.RelativePath != requiredPhoto) return null;
+                    if (requiredPhoto is not null && row != requiredPhoto) return null;
                     if (row.Error is null && !Catalog.IsVideo(row.RelativePath))
                     {
                         try
@@ -148,7 +150,7 @@ public partial class SlideshowWindow : Window
         finally { _reader.Release(); }
     }
 
-    private async Task NavigateAsync(int target, int direction, bool automatic = false, string? requiredPhoto = null)
+    private async Task NavigateAsync(int target, int direction, bool automatic = false, MediaEntry? requiredPhoto = null)
     {
         if (_busy || _closed) return;
         _busy = true;
@@ -187,7 +189,7 @@ public partial class SlideshowWindow : Window
             _position = frame.Position;
             _atEnd = false;
             Photo.Source = frame.Bitmap;
-            Caption.Text = frame.Row.RelativePath;
+            Caption.Text = _collection.AllFolders ? Path.Combine(frame.Row.Root, frame.Row.RelativePath) : frame.Row.RelativePath;
             var skipped = Math.Abs(frame.Position - target);
             Hint.Text = $"화면 맞춤 · 미리보기 긴 변 최대 2400px · {IntervalSeconds}초 간격 · Esc 복귀"
                 + (skipped > 0 ? $" · {skipped}개 동영상/오류/읽기 실패 건너뜀" : "");

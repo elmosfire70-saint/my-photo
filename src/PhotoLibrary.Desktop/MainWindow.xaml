@@ -46,7 +46,7 @@
         <Button x:Name="DailyFolder" Content="자동 백업 폴더…" Padding="8,4" Click="DailyFolder_Click"/>
         <Button x:Name="DisableDaily" Content="자동 백업 끄기" Padding="8,4" Click="DisableDaily_Click"/>
         <Button x:Name="OptimizeDatabase" Content="검색 최적화…" Padding="8,4" Click="Optimize_Click"
-                ToolTip="기존 DB를 백업하고 검색 인덱스와 날짜 보정·지역 후보 기능을 추가합니다."/>
+                ToolTip="기존 DB를 백업하고 앨범·태그·별점 등 새 기능을 추가합니다."/>
         <TextBlock x:Name="DailyStatus" Text="자동 백업 꺼짐" Width="245" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="11"/>
       </StackPanel>
     </StackPanel>
@@ -60,7 +60,7 @@
     <Grid Grid.Row="3">
       <Grid.ColumnDefinitions><ColumnDefinition Width="410" MinWidth="280"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <Border Background="White" Padding="12" BorderBrush="#DEE4ED" BorderThickness="1" CornerRadius="6">
-        <DockPanel>
+        <DockPanel x:Name="Sidebar">
           <StackPanel Orientation="Horizontal" DockPanel.Dock="Top" Margin="0,0,0,8">
             <Button Content="지역 분석" Click="Classify_Click" Padding="8,4" ToolTip="현재 폴더의 GPS를 PC에서만 분석합니다. 국가데이터처 SGIS 2025-06-30 기준 후보이며 확정 주소가 아닙니다."/>
             <TextBox x:Name="Region" Width="130" VerticalContentAlignment="Center" Padding="5,2" MaxLength="50"
@@ -68,10 +68,30 @@
             <Button Content="지역 적용" Click="Apply_Click" Padding="7,4" Margin="6,0"/>
             <Button Content="전체 지역" Click="AllRegions_Click" Padding="7,4" Margin="0"/>
           </StackPanel>
-          <Expander DockPanel.Dock="Top" Header="연도·월 타임라인" IsExpanded="True" Margin="0,0,0,12" FontSize="15">
+          <Expander x:Name="CollectionsPanel" DockPanel.Dock="Top" Header="앨범 · 태그 · 즐겨찾기" IsExpanded="True" Margin="0,0,0,10">
+            <StackPanel Margin="0,6,0,0">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="앨범" VerticalAlignment="Center"/>
+                <ComboBox x:Name="AlbumFilter" IsEditable="True" Width="142" Margin="6,0,12,0" AutomationProperties.Name="앨범 필터" DropDownOpened="Names_Opened"/>
+                <TextBlock Text="태그" VerticalAlignment="Center"/>
+                <ComboBox x:Name="TagFilter" IsEditable="True" Width="142" Margin="6,0,0,0" AutomationProperties.Name="태그 필터" DropDownOpened="Names_Opened"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <CheckBox x:Name="AllFolders" Content="모든 폴더" VerticalAlignment="Center" ToolTip="이 DB에 등록한 모든 폴더에서 찾습니다."/>
+                <CheckBox x:Name="FavoritesOnly" Content="♥만" VerticalAlignment="Center" Margin="9,0" AutomationProperties.Name="즐겨찾기만"/>
+                <ComboBox x:Name="MinimumStars" Width="85" SelectedIndex="0" AutomationProperties.Name="최소 별점">
+                  <ComboBoxItem>모든 별점</ComboBoxItem><ComboBoxItem>★ 1 이상</ComboBoxItem><ComboBoxItem>★ 2 이상</ComboBoxItem>
+                  <ComboBoxItem>★ 3 이상</ComboBoxItem><ComboBoxItem>★ 4 이상</ComboBoxItem><ComboBoxItem>★ 5</ComboBoxItem>
+                </ComboBox>
+                <Button Content="적용" Click="Apply_Click" Padding="10,3" Margin="8,0,5,0" Background="#2356A8" Foreground="White"/>
+                <Button Content="초기화" Click="ClearCollections_Click" Padding="7,3" Margin="0"/>
+              </StackPanel>
+            </StackPanel>
+          </Expander>
+          <Expander x:Name="TimelinePanel" DockPanel.Dock="Top" Header="연도·월 타임라인" IsExpanded="True" Margin="0,0,0,12" FontSize="15">
             <StackPanel>
               <TextBlock x:Name="TimelineSummary" Text="폴더를 수집하면 연도·월이 표시됩니다." FontSize="11" Foreground="#65758A" TextWrapping="Wrap" Margin="3,8"/>
-              <TreeView x:Name="Timeline" Height="145" BorderThickness="0" FontSize="12" SelectedItemChanged="Timeline_SelectedItemChanged"
+              <TreeView x:Name="Timeline" Height="110" BorderThickness="0" FontSize="12" SelectedItemChanged="Timeline_SelectedItemChanged"
                         AutomationProperties.Name="연도 월 타임라인"/>
             </StackPanel>
           </Expander>
@@ -87,7 +107,11 @@
             <DataGrid.Columns>
               <DataGridTemplateColumn Header="파일 · 촬영일" Width="*">
                 <DataGridTemplateColumn.CellTemplate><DataTemplate>
-                  <StackPanel Margin="5,5"><TextBlock Text="{Binding Record.RelativePath}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                  <StackPanel Margin="5,5" ToolTip="{Binding FullPath}">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Right" Text="{Binding Marks}" Foreground="#AA501F" FontWeight="Bold"/>
+                      <TextBlock Text="{Binding Record.RelativePath}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                    </DockPanel>
                     <TextBlock Text="{Binding DateLabel}" FontSize="11" Foreground="#65758A" Margin="0,4,0,0"/>
                   </StackPanel>
                 </DataTemplate></DataGridTemplateColumn.CellTemplate>
@@ -127,6 +151,7 @@
               <DatePicker x:Name="Correction" AutomationProperties.Name="사진함 보정 날짜"/>
               <Button x:Name="SaveDate" Content="날짜 보정" Padding="8,4" Click="Correct_Click" IsEnabled="False" ToolTip="시각은 유지하고 사진함 DB의 날짜만 바꿉니다."/>
               <Button x:Name="ResetDate" Content="보정 해제" Padding="8,4" Click="Correct_Click" IsEnabled="False"/>
+              <Button x:Name="EditOrganization" Content="앨범 · 별점 · 태그…" Click="Organize_Click" Padding="9,4" IsEnabled="False" Background="#2356A8" Foreground="White"/>
             </WrapPanel>
             <ScrollViewer VerticalScrollBarVisibility="Auto" x:Name="InfoScroll">
               <StackPanel>

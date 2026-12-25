@@ -173,6 +173,27 @@ internal static class SlideshowSmokeTest
         empty.Show(); await ReadyAsync(empty);
         Check(empty.Current is null && !empty.IsPlaying && empty.Hint.Text.Contains("표시"), "empty filtered slideshow stops safely");
         empty.Close();
+        var db = Path.Combine(output, "catalog.sqlite");
+        var marks = new Organization("가족", "휴가", 5, true);
+        foreach (var folder in new[] { root, foreign })
+        {
+            var photo = Catalog.Page(db, folder, new(2024, 1, 1), new(2024, 1, 1), 1).Single();
+            Catalog.Organize(db, photo, marks);
+        }
+        window.AllFolders.IsChecked = true;
+        window.AlbumFilter.Text = "가족";
+        window.TagFilter.Text = "휴가";
+        Click(window.ClearFilter); await window.QueryTask;
+        Check(window.PhotoList.Items.Count == 2, "album spans registered folders");
+        window.PhotoList.SelectedIndex = 0;
+        var album = window.CreateSlideshow(false)!;
+        album.Show(); await ReadyAsync(album);
+        var firstRoot = album.Current!.Root;
+        Click(album.Next); await album.DisplayTask;
+        Check(album.Current!.Root != firstRoot && album.Current.Stars == 5, "album advances into different folder");
+        Click(album.Next); await album.DisplayTask;
+        Check(album.Hint.Text.Contains("마지막"), "slideshow stays in album");
+        album.Close();
         Check(hashes.All(pair => pair.Value.SequenceEqual(SHA256.HashData(File.ReadAllBytes(pair.Key)))), "all synthetic originals unchanged");
         File.WriteAllText(Path.Combine(output, "result.txt"), "PASS: fullscreen and timed slideshow; synthetic originals unchanged.");
     }

@@ -164,6 +164,45 @@ internal static class UiSmokeTest
         window.FitPreview();
         await IdleAsync(window);
         Capture(window, Path.Combine(output, "window.png"));
+        await window.OrganizeAsync(dialog =>
+        {
+            dialog.Albums.Text = "가족, 제주";
+            dialog.TagsInput.Text = "인물, 겨울";
+            dialog.Stars.SelectedIndex = 5;
+            dialog.Favorite.IsChecked = true;
+            dialog.ContentRendered += (_, _) =>
+            {
+                Capture(dialog, Path.Combine(output, "organization.png"));
+                Click(dialog.Save);
+            };
+            return dialog.ShowDialog() == true;
+        });
+        await window.PreviewTask;
+        Check(window.PhotoList.SelectedItem is PhotoItem { Record.Stars: 5, Record.Favorite: true },
+            "edit updates selected row in UI: " + window.Status.Text);
+        window.AlbumFilter.Text = "제주";
+        window.TagFilter.Text = "인물";
+        window.MinimumStars.SelectedIndex = 4;
+        window.FavoritesOnly.IsChecked = window.AllFolders.IsChecked = true;
+        Click(window.ClearFilter);
+        await window.QueryTask;
+        Check(window.PhotoList.Items.Count == 1 && window.TimelineSummary.Text.Contains("모든 폴더"), "all folders collection filter");
+        await window.OrganizeAsync(dialog => { dialog.Albums.Clear(); return false; });
+        await window.RefreshRowsAsync();
+        Check(window.PhotoList.Items.Count == 1, "cancel leaves membership untouched");
+        await IdleAsync(window);
+        Capture(window, Path.Combine(output, "filtered.png"));
+        var height = window.Height;
+        window.Height = window.MinHeight;
+        await IdleAsync(window);
+        Capture(window, Path.Combine(output, "compact.png"));
+        Check(window.PhotoList.ActualHeight >= 82, "small window fits a full result and header");
+        window.TimelinePanel.IsExpanded = true;
+        await IdleAsync(window);
+        Check(window.PhotoList.ActualHeight >= 82 && !window.CollectionsPanel.IsExpanded, "compact timeline leaves results visible");
+        window.Height = height;
+        await IdleAsync(window);
+        window.CollectionsPanel.IsExpanded = true;
         var backup = Path.Combine(output, "ui-backup.sqlite");
         var backingUp = window.BackupDatabaseAsync(backup);
         Check(!window.BackupDatabase.IsEnabled && !window.ChooseDatabase.IsEnabled && !window.ChooseFolder.IsEnabled,
@@ -207,6 +246,9 @@ internal static class UiSmokeTest
         Check(saved.Previous == current && saved.Active != backup && saved.Active != current
             && window.PhotoList.Items.Count == 200 && window.UndoRestore.IsEnabled, "approved copy active without rescan");
         Check(Catalog.List(saved.Active).SequenceEqual(Catalog.List(backup)), "restored metadata matches backup");
+        var restored = Catalog.Page(saved.Active, root: Catalog.Inspect(saved.Active).Roots.Single(), null, null, 10,
+            filter: new CollectionFilter(true, "제주", "겨울", 5, true));
+        Check(restored.Count == 1 && Catalog.ReadOrganization(saved.Active, restored[0]).Favorite, "restored album includes favorite and tags");
         using (File.Open(Path.Combine(output, "recovery.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             await window.RestoreAsync(backup, false, _ => true);
@@ -301,7 +343,7 @@ internal static class UiSmokeTest
         await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
         window.UpdateLayout();
     }
-    private static void Capture(MainWindow window, string path)
+    private static void Capture(Window window, string path)
     {
         var content = (FrameworkElement)window.Content;
         var bitmap = new RenderTargetBitmap((int)(content.ActualWidth + content.Margin.Left + content.Margin.Right),

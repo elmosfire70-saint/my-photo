@@ -1,5 +1,23 @@
 # 결정 기록
 
+## 6단계 사진함 정리
+
+원본과 분리한 DB의 등록 폴더·상대 경로를 정리 단위로 쓴다. 한 항목에 여러 앨범과 태그를 연결하고 이름은 앞뒤 공백 제거, 대소문자 무시, 정확히 일치로 조회한다. 전체 폴더 보기는 날짜 내림차순과 폴더·경로 오름차순을 사용한다. 백업 전에는 기존 DB를 변경하지 않는다.
+
+DB v1·v2는 검색 최적화에서 새 백업을 검증한 뒤 v3로 전환한다. 항목별로 편집하며 같은 경로에 다른 파일을 덮어써도 연결은 유지된다. 원본에 기록하거나 경로 변경을 추적하지 않는다. 작은 창에서 목록이 가려져 필터와 타임라인을 번갈아 펼치도록 하고 최소 높이 650에서 재검사했다.
+
+아래 명령은 모두 통과했다. 재검사 시 출력 폴더는 새 이름으로 바꾼다. 100만 건 합성 DB 일반 목록 200개 단위 p95는 정방향 11.06ms, 역방향 9.61ms였다. 앨범 필터 대량 성능이나 사진 디코딩 수치는 아니다. 대용량 실험용 DB 4개는 정리했다. 미디어 검사에서 VLC의 WASAPI 형식 협상·D3D11 가속 오류 로그가 있었으며 음소거 디코딩과 탐색은 통과했지만 실제 스피커 출력은 미검증이다. 개인 DB와 원본은 사용하지 않았다.
+
+```powershell
+E:/tools/dotnet10/dotnet.exe build src/PhotoLibrary.Desktop -c Release --no-restore
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Index/bin/Release/net10.0/PhotoLibrary.Index.dll --self-test test-artifacts/phase6-catalog-04
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Index/bin/Release/net10.0/PhotoLibrary.Index.dll --scale-test test-artifacts/phase6-scale-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --smoke-test test-artifacts/phase6-smoke-03
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --slideshow-test test-artifacts/phase6-slideshow-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --map-test test-artifacts/phase6-map-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --iphone-test test-artifacts/phase6-iphone-01 test-artifacts/iphone-media-final
+```
+
 ## 5단계 날짜·장소
 
 사진함은 원본 읽기 전용이다. 날짜 보정은 DB에만 보존한다. 영상은 PC에 이미 있는 고정 ffprobe를 사용하고, 시간대 없는 값을 시스템 시간대로 바꾸지 않는다. 지역은 고정 SGIS 2025-06-30 ZIP과 기존 분류기만 로컬에서 사용한다. 위상/코드 불일치 때문에 확정하지 않고 사용자 요청으로만 분석하며 자료를 번들에 싣지 않는다.

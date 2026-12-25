@@ -153,6 +153,10 @@ internal static class SelfTest
             connection.CreateCollation("WINPATH", StringComparer.OrdinalIgnoreCase.Compare);
             using var drop = connection.CreateCommand();
             drop.CommandText = """
+                DROP TABLE labels;
+                DROP INDEX media_all;
+                ALTER TABLE media DROP COLUMN stars;
+                ALTER TABLE media DROP COLUMN favorite;
                 ALTER TABLE media DROP COLUMN region;
                 ALTER TABLE media DROP COLUMN original_source;
                 ALTER TABLE media DROP COLUMN original_date;
@@ -188,7 +192,60 @@ internal static class SelfTest
         Catalog.CorrectDate(legacy, corrected, null);
         Check(Catalog.Page(legacy, root, null, null, 200).Contains(entry), "reset correction restores original");
         CheckVideo(output);
+        CheckCollections(output, database, root, jpeg);
         Console.WriteLine("PASS: catalog self-test completed");
+    }
+
+    private static void CheckCollections(string output, string database, string root, string jpeg)
+    {
+        var copy = Path.Combine(output, "collections-v2.sqlite");
+        Catalog.Backup(database, copy);
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = copy, Pooling = false }.ToString()))
+        {
+            db.Open();
+            db.CreateCollation("WINPATH", StringComparer.OrdinalIgnoreCase.Compare);
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                DROP TABLE labels; DROP INDEX media_all;
+                ALTER TABLE media DROP COLUMN stars; ALTER TABLE media DROP COLUMN favorite;
+                PRAGMA user_version=2;
+                UPDATE media SET region='서울특별시' WHERE date_text LIKE '2020-01-02%';
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        var day = new DateOnly(2020, 1, 2);
+        var entry = Catalog.Page(copy, root, day, day, 1).Single();
+        var marks = new Organization("여행, 가족, 여행", " Trip, trip, 100% ", 4, true);
+        Expect<IOException>(() => Catalog.Organize(copy, entry, marks), "v2 refuses writes before upgrade");
+        var snapshot = Path.Combine(output, "v2-backup.sqlite");
+        Check(Catalog.Optimize(copy, snapshot) && Catalog.Inspect(snapshot).Count == Catalog.Inspect(copy).Count, "v2 backup and upgrade");
+        var other = Directory.CreateDirectory(Path.Combine(output, "다른 사진")).FullName;
+        File.Copy(jpeg, Path.Combine(other, entry.RelativePath));
+        Catalog.Scan(other, copy);
+        var second = Catalog.Page(copy, other, day, day, 1).Single();
+        Catalog.Organize(copy, entry, marks);
+        Catalog.Organize(copy, second, marks with { Stars = 5, Favorite = false });
+        var all = new CollectionFilter(true, "여행", "TRIP", 4);
+        var pair = Catalog.Page(copy, root, day, day, 10, filter: all);
+        Check(pair.Count == 2 && pair[0].Root != pair[1].Root && pair[0].RelativePath == pair[1].RelativePath,
+            "same path and date across folders, album/tag normalized");
+        Check(Catalog.Page(copy, root, day, day, 1, pair[0], filter: all).Single() == pair[1]
+            && Catalog.Page(copy, root, day, day, 1, pair[1], true, filter: all).Single() == pair[0], "multi-root cursors both ways");
+        Check(Catalog.Page(copy, root, day, day, 10, region: "서울", filter: all with { FavoritesOnly = true }).Single().Root == root
+            && Catalog.Page(copy, root, day, day, 10, filter: all with { MinimumStars = 5 }).Single().Root == other
+            && Catalog.Page(copy, root, day, day, 10, filter: all with { Tag = "%" }).Count == 0, "combined filters and literal names");
+        Expect<ArgumentOutOfRangeException>(() => Catalog.Organize(copy, entry, marks with { Stars = 6 }), "invalid rating rejected");
+        Expect<IOException>(() => Catalog.Organize(copy, entry with { Length = -1 }, marks), "stale file rejected");
+        var saved = Catalog.ReadOrganization(copy, entry);
+        Check(saved.Albums == "가족, 여행" && saved.Tags == "100%, Trip" && saved.Favorite && saved.Stars == 4, "multiple labels deduplicated");
+        var backup = Path.Combine(output, "organized.sqlite");
+        Catalog.Backup(copy, backup);
+        Catalog.Inspect(backup);
+        File.SetLastWriteTimeUtc(Path.Combine(other, entry.RelativePath), DateTime.UtcNow.AddHours(-2));
+        Catalog.Scan(other, copy);
+        Check(Catalog.ReadOrganization(backup, entry) == saved && Catalog.ReadOrganization(copy, second).Stars == 5, "backup and changed file rescan retain organization");
+        Catalog.Organize(copy, entry, new("", "", 0, false));
+        Check(Catalog.Page(copy, root, null, null, 10, filter: all).Single().Root == other, "clearing does not affect other folder");
     }
 
     private static void CheckVideo(string output)

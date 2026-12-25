@@ -15,6 +15,8 @@ namespace PhotoLibrary.Desktop;
 
 internal sealed record PhotoItem(MediaEntry Record)
 {
+    public string FullPath => Path.Combine(Record.Root, Record.RelativePath);
+    public string Marks => (Record.Favorite ? "♥ " : "") + (Record.Stars > 0 ? $"★{Record.Stars}" : "");
     public static string Source(string source) => source switch
     {
         "user" => "사용자 보정", "quicktime-original" => "영상 촬영일",
@@ -32,6 +34,7 @@ public partial class MainWindow : Window
     private int _offset, _listedOffset, _previewVersion, _queryVersion;
     private DateOnly? _listedFrom, _listedTo;
     private string _listedRegion = "";
+    private CollectionFilter _listedCollection = new();
     private CancellationTokenSource? _classification;
     private CancellationTokenSource? _scan;
     private readonly DispatcherTimer _timer;
@@ -56,6 +59,13 @@ public partial class MainWindow : Window
     public MainWindow(string database, bool onlineMaps = false, string? backupSettings = null, bool checkStartup = false)
     {
         InitializeComponent();
+        Sidebar.SizeChanged += (_, e) =>
+        {
+            Timeline.Height = Math.Clamp(e.NewSize.Height - 350, 32, 145);
+            if (e.NewSize.Height < 385 && CollectionsPanel.IsExpanded) TimelinePanel.IsExpanded = false;
+        };
+        TimelinePanel.Expanded += (_, _) => { if (Sidebar.ActualHeight < 385) CollectionsPanel.IsExpanded = false; };
+        CollectionsPanel.Expanded += (_, _) => { if (Sidebar.ActualHeight < 385) TimelinePanel.IsExpanded = false; };
         _database = Path.GetFullPath(database);
         var directory = Path.GetDirectoryName(_database)!;
         MapPanel.Configure(onlineMaps, Path.Combine(directory, "map-tiles-v1"),
@@ -139,7 +149,7 @@ public partial class MainWindow : Window
         { Status.Text = "사용 가능한 사진함과 진행 중인 DB 작업을 확인하세요."; return; }
         var picker = new SaveFileDialog
         {
-            Title = "검색·날짜 보정·지역 기능 업데이트 전 백업 · 이미 적용된 경우 생략",
+            Title = "앨범·태그·별점 기능 업데이트 전 백업 · 이미 적용된 경우 생략",
             FileName = $"photo-before-index-{DateTime.Now:yyyyMMdd-HHmmss}.sqlite",
             Filter = "사진함 DB|*.sqlite", AddToRecent = false, OverwritePrompt = true
         };
@@ -224,13 +234,13 @@ public partial class MainWindow : Window
         }
     }
 
-    internal Task RefreshRowsAsync(bool refreshTimeline = false, int move = 0)
+    internal Task RefreshRowsAsync(bool refreshTimeline = false, int move = 0, bool keepFilters = false)
     {
-        _queryTask = RefreshAfterAsync(_queryTask, ++_queryVersion, refreshTimeline, move);
+        _queryTask = RefreshAfterAsync(_queryTask, ++_queryVersion, refreshTimeline, move, keepFilters || move != 0);
         return _queryTask;
     }
 
-    private async Task RefreshAfterAsync(Task prior, int version, bool refreshTimeline, int move)
+    private async Task RefreshAfterAsync(Task prior, int version, bool refreshTimeline, int move, bool keepFilters)
     {
         await prior;
         if (_closed || _root is null || !File.Exists(_database)) return;
@@ -240,34 +250,38 @@ public partial class MainWindow : Window
         var from = FromDate.SelectedDate is { } first ? DateOnly.FromDateTime(first) : (DateOnly?)null;
         var to = ToDate.SelectedDate is { } last ? DateOnly.FromDateTime(last) : (DateOnly?)null;
         MediaEntry? anchor = null;
-        var region = move == 0 ? Region.Text.Trim() : _listedRegion;
+        var region = keepFilters ? _listedRegion : Region.Text.Trim();
+        var collection = keepFilters ? _listedCollection : new CollectionFilter(AllFolders.IsChecked == true,
+            AlbumFilter.Text.Trim(), TagFilter.Text.Trim(), MinimumStars.SelectedIndex, FavoritesOnly.IsChecked == true);
+        if (keepFilters) { from = _listedFrom; to = _listedTo; }
+        refreshTimeline |= collection.AllFolders != _listedCollection.AllFolders;
         if (move != 0)
         {
             if (PhotoList.ItemsSource is not IList<PhotoItem> { Count: > 0 } page) return;
             anchor = move < 0 ? page[0].Record : page[^1].Record;
-            from = _listedFrom;
-            to = _listedTo;
             offset = _listedOffset + PageSize * move;
         }
         try
         {
             var result = await Task.Run(() => (
                 Rows: Catalog.Page(database, root, from, to, move < 0 ? PageSize : PageSize + 1,
-                    anchor, previous: move < 0, offset: anchor is null ? offset : 0, region: region),
-                Months: refreshTimeline ? Catalog.Months(database, root) : null));
+                    anchor, previous: move < 0, offset: anchor is null ? offset : 0, region: region, filter: collection),
+                Months: refreshTimeline ? Catalog.Months(database, root, collection.AllFolders) : null));
             if (_closed || root != _root || database != _database) return;
             // 타임라인은 기간/페이지와 무관하므로 오래된 목록 요청에서도 같은 루트의 집계는 반영합니다.
-            if (result.Months is not null) RenderTimeline(result.Months);
+            if (result.Months is not null && (version == _queryVersion || collection.AllFolders == _listedCollection.AllFolders))
+                RenderTimeline(result.Months, collection.AllFolders);
             if (version != _queryVersion) return;
             _listedFrom = from; _listedTo = to; _offset = _listedOffset = offset;
             _listedRegion = region;
+            _listedCollection = collection;
             var rows = result.Rows;
-            var selected = (PhotoList.SelectedItem as PhotoItem)?.Record.RelativePath;
+            var selected = (PhotoList.SelectedItem as PhotoItem)?.FullPath;
             var items = rows.Take(PageSize).Select(row => new PhotoItem(row)).ToList();
             if (PhotoList.ItemsSource is not IReadOnlyList<PhotoItem> previous || !previous.SequenceEqual(items))
             {
                 PhotoList.ItemsSource = items;
-                if (selected is not null) PhotoList.SelectedItem = items.FirstOrDefault(item => item.Record.RelativePath == selected);
+                if (selected is not null) PhotoList.SelectedItem = items.FirstOrDefault(item => item.FullPath == selected);
             }
             NextPage.IsEnabled = move < 0 || rows.Count > PageSize;
             PreviousPage.IsEnabled = offset > 0;
@@ -349,6 +363,8 @@ public partial class MainWindow : Window
 
     private void ResetTimeline()
     {
+        ResetCollections();
+        _listedCollection = new();
         _updatingTimeline = true;
         Timeline.Items.Clear();
         _timelineKey = "all";
@@ -356,14 +372,14 @@ public partial class MainWindow : Window
         _updatingTimeline = false;
     }
 
-    private void RenderTimeline(IReadOnlyList<MonthSummary> months)
+    private void RenderTimeline(IReadOnlyList<MonthSummary> months, bool allFolders)
     {
         _updatingTimeline = true;
         try
         {
             Timeline.Items.Clear();
             var count = months.Sum(month => month.Count);
-            TimelineSummary.Text = $"폴더 전체 {count:N0}개 · 추정 UTC {months.Sum(month => month.EstimatedCount):N0} · 오류/미검증 {months.Sum(month => month.ErrorCount):N0}";
+            TimelineSummary.Text = $"{(allFolders ? "모든 폴더" : "폴더 전체")} {count:N0}개 · 추정 UTC {months.Sum(month => month.EstimatedCount):N0} · 오류/미검증 {months.Sum(month => month.ErrorCount):N0}";
             Timeline.Items.Add(new TreeViewItem { Header = $"전체 날짜 · {count:N0}개", Tag = new TimelineChoice("all", null, null) });
             // ponytail: 월 그룹을 모두 생성합니다. 비정상적으로 긴 연대의 대량 집계는 계층 가상화로 보완합니다.
             foreach (var year in months.GroupBy(month => month.Month[..4]))
@@ -425,6 +441,7 @@ public partial class MainWindow : Window
     {
         var version = ++_previewVersion;
         MapPanel.SetPhoto(null);
+        EditOrganization.IsEnabled = item is not null;
         SaveDate.IsEnabled = ResetDate.IsEnabled = false;
         Correction.SelectedDate = null;
         TagsPanel.IsExpanded = false;
@@ -472,7 +489,7 @@ public partial class MainWindow : Window
                 (accuracy is null ? "오차 미상" : $"EXIF 오차 {accuracy:0.##}m");
             location += "\nSGIS 2025-06-30 · " + (row.Region ?? "지역 분석 전");
         }
-        Metadata.Text = $"{item.DateLabel}{original}{zone}\n{(device == "" ? "기기 미상" : device)} · {size} · {row.RelativePath}\n{location}";
+        Metadata.Text = $"{item.DateLabel}{original}{zone}\n{(device == "" ? "기기 미상" : device)} · {size} · {item.FullPath}\n{location}";
         RawTags.Text = row.ExifJson.Length > 20000 ? row.ExifJson[..20000] + "… (일부 표시)" : row.ExifJson;
         Correction.SelectedDate = DateTime.ParseExact(row.DateText[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture);
         SaveDate.IsEnabled = row.Error is null;
@@ -555,7 +572,7 @@ public partial class MainWindow : Window
         { Status.Text = "사진 전체 화면에서는 동영상을 재생하지 않습니다."; return null; }
         // 화면 정렬 순번 대신 마지막으로 조회한 페이지의 DB 순번과 파일 경로를 사용한다.
         var position = 0;
-        string? firstPhoto = null;
+        MediaEntry? firstPhoto = null;
         MediaEntry[] initialPage = [];
         if (PhotoList.SelectedItem is PhotoItem item)
         {
@@ -564,10 +581,10 @@ public partial class MainWindow : Window
             initialPage = page.Select(photo => photo.Record).ToArray();
             position = _listedOffset + page.IndexOf(item);
             if (item.Record.Error is null && !Catalog.IsVideo(item.Record.RelativePath))
-                firstPhoto = item.Record.RelativePath;
+                firstPhoto = item.Record;
         }
         var show = new SlideshowWindow(_database, _root, _listedFrom, _listedTo,
-            position, seconds, autoPlay, firstPhoto, initialPage, _listedRegion) { Owner = this };
+            position, seconds, autoPlay, firstPhoto, initialPage, _listedRegion, _listedCollection) { Owner = this };
         show.Closed += (_, _) => SlideInterval.Text = show.IntervalSeconds.ToString(CultureInfo.InvariantCulture);
         return show;
     }
