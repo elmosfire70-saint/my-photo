@@ -11,9 +11,10 @@ public sealed record MonthSummary(string Month, long Count, long EstimatedCount,
 public sealed record MediaEntry(string Root, string RelativePath, string DateText, string DateSource,
     long? Width, long? Height, string? Error, long Length, long ModifiedTicks);
 public sealed record MediaRow(string Root, string RelativePath, string DateText, string DateSource,
-    string? Offset, long? Width, long? Height, string ExifJson, string ProfilesJson, string? Error);
+    string? Offset, long? Width, long? Height, string ExifJson, string ProfilesJson, string? Error,
+    string? OriginalDate = null, string? OriginalSource = null, string? Region = null);
 
-public static class Catalog
+public static partial class Catalog
 {
     private const string MediaSchema = """
         CREATE TABLE media(root TEXT COLLATE WINPATH NOT NULL, relative_path TEXT COLLATE WINPATH NOT NULL,
@@ -23,6 +24,19 @@ public static class Catalog
             PRIMARY KEY(root,relative_path))
         """;
     private const int ApplicationId = 0x50484F54;
+    private const int Extractor = 2;
+    private const string Upgrade = """
+        ALTER TABLE media ADD COLUMN extractor INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE media ADD COLUMN original_date TEXT;
+        ALTER TABLE media ADD COLUMN original_source TEXT;
+        ALTER TABLE media ADD COLUMN region TEXT;
+        PRAGMA user_version=2;
+        """;
+    private static bool Enhanced(SqliteConnection connection)
+    {
+        using var version = Command(connection, "PRAGMA user_version");
+        return Convert.ToInt32(version.ExecuteScalar()) == 2;
+    }
     private const string PageIndex = "CREATE INDEX media_page ON media(root,date_text DESC,relative_path ASC)";
     private static readonly HashSet<string> Supported = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".avif", ".heic", ".heif" };
@@ -58,6 +72,7 @@ public static class Catalog
             throw new ArgumentException("Database must be outside the source root.");
         cancellation.ThrowIfCancellationRequested();
         using var connection = Open(database, create: true);
+        var enhanced = Enhanced(connection);
         var result = new ScanResult(0, 0, 0);
         var options = new EnumerationOptions
         {
@@ -75,7 +90,8 @@ public static class Catalog
             var length = file.Length;
             var modified = file.LastWriteTimeUtc;
             using var existing = Command(connection,
-                "SELECT COUNT(*) FROM media WHERE root=$root AND relative_path=$path AND length=$length AND modified_ticks=$ticks AND error IS NULL",
+                "SELECT COUNT(*) FROM media WHERE root=$root AND relative_path=$path AND length=$length AND modified_ticks=$ticks AND error IS NULL"
+                + (enhanced ? $" AND extractor={Extractor}" : ""),
                 ("$root", root), ("$path", relative), ("$length", length), ("$ticks", modified.Ticks));
             // ponytail: 크기·수정시각이 같은 내용 변경은 놓칩니다. 엄밀한 변경 감지는 후속 해시 검사로 보완합니다.
             if (Convert.ToInt64(existing.ExecuteScalar()) == 1)
@@ -90,10 +106,23 @@ public static class Catalog
             long? width = null, height = null;
             var exifJson = "{}";
             var profilesJson = "{}";
+            var version = Extractor;
             string? error = null;
             if (Unverified.Contains(extension)) error = "UNVERIFIED_FORMAT";
             else if (IsVideo(path))
-                exifJson = """{"MediaKind":"video","MetadataStatus":"capture-date-and-gps-not-extracted"}""";
+            {
+                var video = VideoMetadata.Read(path, cancellation);
+                file.Refresh();
+                if (!file.Exists || file.Length != length || file.LastWriteTimeUtc != modified)
+                    error = "READ_FAILED_OR_CHANGED";
+                else if (video.MetadataStatus != "read") version = 0;
+                else
+                {
+                    if (video.Width > 0 && video.Height > 0) (width, height) = (video.Width, video.Height);
+                    if (video.Capture() is { } capture) (date, dateSource, offset) = capture;
+                }
+                exifJson = JsonSerializer.Serialize(video);
+            }
             else
             {
                 try
@@ -109,12 +138,12 @@ public static class Catalog
                     profilesJson = JsonSerializer.Serialize(image.ProfileNames.ToDictionary(name => name,
                         name => Convert.ToBase64String(image.GetProfile(name)!.ToByteArray())));
                     var captured = exif?.GetValue(ExifTag.DateTimeOriginal)?.Value;
-                    offset = exif?.GetValue(ExifTag.OffsetTimeOriginal)?.Value;
                     if (DateTime.TryParseExact(captured, "yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture,
                         DateTimeStyles.None, out var parsed))
                     {
                         date = parsed.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff", CultureInfo.InvariantCulture);
                         dateSource = "exif-original-wall-clock";
+                        offset = exif?.GetValue(ExifTag.OffsetTimeOriginal)?.Value;
                     }
                     file.Refresh();
                     if (!file.Exists || file.Length != length || file.LastWriteTimeUtc != modified)
@@ -131,18 +160,27 @@ public static class Catalog
                 }
             }
             cancellation.ThrowIfCancellationRequested();
-            using var save = Command(connection, """
+            var columns = enhanced ? ",extractor" : "";
+            var values = enhanced ? ",$version" : "";
+            var dates = enhanced ? """
+                original_date=CASE WHEN date_source='user' THEN excluded.date_text END,
+                original_source=CASE WHEN date_source='user' THEN excluded.date_source END,
+                date_text=CASE WHEN date_source='user' THEN media.date_text ELSE excluded.date_text END,
+                date_source=CASE WHEN date_source='user' THEN 'user' ELSE excluded.date_source END,
+                region=NULL, extractor=excluded.extractor,
+                """ : "date_text=excluded.date_text, date_source=excluded.date_source,";
+            using var save = Command(connection, $"""
                 INSERT INTO media(root, relative_path, length, modified_ticks, width, height,
-                    date_text, date_source, offset_text, exif_json, profiles_json, error)
-                VALUES ($root, $path, $length, $ticks, $width, $height, $date, $source, $offset, $exif, $profiles, $error)
+                    date_text, date_source, offset_text, exif_json, profiles_json, error{columns})
+                VALUES ($root, $path, $length, $ticks, $width, $height, $date, $source, $offset, $exif, $profiles, $error{values})
                 ON CONFLICT(root, relative_path) DO UPDATE SET length=excluded.length,
                     modified_ticks=excluded.modified_ticks, width=excluded.width, height=excluded.height,
-                    date_text=excluded.date_text, date_source=excluded.date_source, offset_text=excluded.offset_text,
+                    {dates} offset_text=excluded.offset_text,
                     exif_json=excluded.exif_json, profiles_json=excluded.profiles_json, error=excluded.error
                 """, ("$root", root), ("$path", relative), ("$length", length), ("$ticks", modified.Ticks),
                 ("$width", width), ("$height", height), ("$date", date), ("$source", dateSource),
                 ("$offset", offset), ("$exif", exifJson), ("$profiles", profilesJson), ("$error", error));
-            // 한 문장 자동 커밋으로 취소·프로세스 종료 전 완료된 항목을 재사용합니다.
+            if (enhanced) save.Parameters.AddWithValue("$version", version);
             save.ExecuteNonQuery();
             result = result with { Written = result.Written + 1, Errors = result.Errors + (error is null ? 0 : 1) };
             progress?.Invoke(result);
@@ -153,25 +191,27 @@ public static class Catalog
     public static bool Optimize(string database, string backup)
     {
         using var connection = Open(Path.GetFullPath(database), create: false, verify: true);
+        var enhanced = Enhanced(connection);
         using var transaction = connection.BeginTransaction(deferred: false);
         using var index = Command(connection, "SELECT sql FROM sqlite_schema WHERE name='media_page'");
         index.Transaction = transaction;
-        if (index.ExecuteScalar() is string sql)
+        var sql = index.ExecuteScalar() as string;
+        if (sql is not null)
         {
             if (sql != PageIndex) throw new IOException("기존 검색 인덱스 구조가 다릅니다.");
-            return false;
+            if (enhanced) return false;
         }
         // 쓰기 예약을 유지한 채 별도 읽기 연결에서 같은 시점의 백업을 검증한다.
         Backup(database, backup);
         Inspect(backup);
-        index.CommandText = PageIndex;
+        index.CommandText = (sql is null ? PageIndex + ";" : "") + (enhanced ? "" : Upgrade);
         index.ExecuteNonQuery();
         transaction.Commit();
         return true;
     }
 
     public static IReadOnlyList<MediaEntry> Page(string database, string root, DateOnly? from, DateOnly? to,
-        int limit, MediaEntry? anchor = null, bool previous = false, int offset = 0)
+        int limit, MediaEntry? anchor = null, bool previous = false, int offset = 0, string region = "")
     {
         if (limit is < 1 or > 1000 || offset < 0) throw new ArgumentOutOfRangeException();
         if (from > to) throw new ArgumentException("시작일은 종료일보다 늦을 수 없습니다.");
@@ -181,6 +221,12 @@ public static class Catalog
             SELECT root,relative_path,date_text,date_source,width,height,error,length,modified_ticks
             FROM media WHERE root=$root
             """, ("$root", root), ("$limit", limit), ("$offset", offset));
+        if (region.Length != 0)
+        {
+            RequireEnhanced(connection);
+            command.CommandText += " AND instr(region,$region)>0";
+            command.Parameters.AddWithValue("$region", region);
+        }
         if (anchor is not null)
         {
             if (offset != 0 || !StringComparer.OrdinalIgnoreCase.Equals(root, anchor.Root))
@@ -215,14 +261,16 @@ public static class Catalog
     public static MediaRow Detail(string database, MediaEntry entry)
     {
         using var connection = Open(Path.GetFullPath(database), create: false);
-        using var command = Command(connection, """
-            SELECT offset_text,exif_json FROM media WHERE root=$root AND relative_path=$path
+        var extra = Enhanced(connection) ? "original_date,original_source,region" : "NULL,NULL,NULL";
+        using var command = Command(connection, $"""
+            SELECT offset_text,exif_json,{extra} FROM media WHERE root=$root AND relative_path=$path
                 AND length=$length AND modified_ticks=$ticks
             """, ("$root", entry.Root), ("$path", entry.RelativePath), ("$length", entry.Length), ("$ticks", entry.ModifiedTicks));
         using var row = command.ExecuteReader();
         if (!row.Read()) throw new IOException("사진 정보가 변경되었습니다. 목록을 다시 조회하세요.");
         return new(entry.Root, entry.RelativePath, entry.DateText, entry.DateSource,
-            row.IsDBNull(0) ? null : row.GetString(0), entry.Width, entry.Height, row.GetString(1), "{}", entry.Error);
+            row.IsDBNull(0) ? null : row.GetString(0), entry.Width, entry.Height, row.GetString(1), "{}", entry.Error,
+            row[2] as string, row[3] as string, row[4] as string);
     }
 
     public static IReadOnlyList<MediaRow> List(string database, DateOnly? from = null, DateOnly? to = null, int limit = 200,
@@ -307,7 +355,9 @@ public static class Catalog
         using var schema = Command(connection, "SELECT sql FROM sqlite_schema WHERE name='media' AND type='table'");
         static string Normalize(string sql) => string.Join(" ", sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         using var extras = Command(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('media','sqlite_stat1','sqlite_stat4'))");
-        if (schema.ExecuteScalar() is not string definition || Normalize(definition) != Normalize(MediaSchema)
+        var enhanced = Enhanced(connection);
+        var expected = enhanced ? MediaSchema.Replace("PRIMARY KEY", "extractor INTEGER NOT NULL DEFAULT 0, original_date TEXT, original_source TEXT, region TEXT, PRIMARY KEY") : MediaSchema;
+        if (schema.ExecuteScalar() is not string definition || Normalize(definition) != Normalize(expected)
             || Convert.ToInt64(extras.ExecuteScalar()) != 0)
             throw new IOException("사진함 테이블 구조가 일치하지 않습니다.");
         using var totals = Command(connection, "SELECT COUNT(*),MIN(date_text),MAX(date_text) FROM media");
@@ -330,6 +380,17 @@ public static class Catalog
               OR substr(date_text,1,4)='0000' LIMIT 1
             """);
         if (invalid.ExecuteScalar() is not null) throw new IOException("잘못된 사진 날짜입니다.");
+        if (enhanced)
+        {
+            using var corrections = Command(connection, """
+                SELECT 1 FROM media WHERE date_source='user' AND
+                    (original_date IS NULL OR original_source IS NULL OR original_source='user'
+                     OR length(original_date)<>27 OR substr(original_date,1,4)='0000'
+                     OR strftime('%Y-%m-%dT%H:%M:%S',substr(original_date,1,19)) IS NOT substr(original_date,1,19))
+                LIMIT 1
+                """);
+            if (corrections.ExecuteScalar() is not null) throw new IOException("보정 전 원본 날짜가 잘못되었습니다.");
+        }
         using var sample = Command(connection, "SELECT exif_json FROM media ORDER BY date_text DESC LIMIT 1");
         var gps = GpsMetadata.Read((string)sample.ExecuteScalar()!);
         if (gps.Error == "GPS_INVALID_JSON") throw new IOException("대표 사진의 태그를 읽을 수 없습니다.");
@@ -363,7 +424,7 @@ public static class Catalog
             using var version = Command(connection, "PRAGMA user_version");
             if (existed || !create)
             {
-                if (Convert.ToInt32(identity.ExecuteScalar()) != ApplicationId || Convert.ToInt32(version.ExecuteScalar()) != 1)
+                if (Convert.ToInt32(identity.ExecuteScalar()) != ApplicationId || Convert.ToInt32(version.ExecuteScalar()) is not (1 or 2))
                     throw new IOException("Not a supported photo catalog; existing database was not modified.");
             }
             else
@@ -375,6 +436,7 @@ public static class Catalog
                     {MediaSchema};
                     CREATE INDEX media_date ON media(date_text);
                     {PageIndex};
+                    {Upgrade}
                     COMMIT;
                     """);
                 initialize.ExecuteNonQuery();

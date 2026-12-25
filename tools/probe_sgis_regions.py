@@ -138,5 +138,13 @@ def self_test(path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--candidates":
+        regions = LocalRegions(sys.argv[2])
+        for line in sys.stdin:
+            lon, lat, accuracy = json.loads(line)
+            result = regions.lookup(lon, lat, "WGS84", accuracy)
+            names = [item["sido_name"] + " " + item["sigungu_name"] for item in result["candidates"]]
+            print(json.dumps([result["status"], *names], ensure_ascii=True), flush=True)
+        sys.exit(0)
     require(len(sys.argv) == 3 and sys.argv[1] == "--self-test", "사용법: --self-test 고정ZIP")
     print(json.dumps(self_test(sys.argv[2]), ensure_ascii=True, indent=2))

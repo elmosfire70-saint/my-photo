@@ -1,5 +1,26 @@
 # 결정 기록
 
+## 5단계 날짜·장소
+
+사진함은 원본 읽기 전용이다. 날짜 보정은 DB에만 보존한다. 영상은 PC에 이미 있는 고정 ffprobe를 사용하고, 시간대 없는 값을 시스템 시간대로 바꾸지 않는다. 지역은 고정 SGIS 2025-06-30 ZIP과 기존 분류기만 로컬에서 사용한다. 위상/코드 불일치 때문에 확정하지 않고 사용자 요청으로만 분석하며 자료를 번들에 싣지 않는다.
+
+기존 DB v1은 조회와 수집을 유지하고, 검색 최적화에서 별도 백업·무결성/스키마 검사 후 v2로 전환한다. 새 앱에서 변경 전 백업을 복원하면 다시 v1로 열린다. v2에서 날짜 보정은 원래 시각을 유지하고 달력 날짜만 바꾼다. 원본 날짜·출처를 별도 컬럼에 두며, 파일 정보 재추출 시 보정을 보존하고 해당 행의 지역 후보를 무효화한다. 분류는 폴더 단위 단일 트랜잭션이며 취소 시 롤백한다. 검색은 시도/시군구 한글 이름 일부로 조회한다. 사용자가 켜기 전에는 타일을 요청하지 않는다.
+
+Release 빌드 경고·오류 0건. 대규모 검사 중 DLL 잠금으로 중간 빌드가 한 번 실패했고 종료 후 재실행했다. 아래 검사는 모두 exit 0이다. 재실행 시 새로운 출력 폴더 이름을 쓴다.
+
+```powershell
+E:/tools/dotnet10/dotnet.exe build src/PhotoLibrary.Desktop -c Release --no-restore
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Index/bin/Release/net10.0/PhotoLibrary.Index.dll --self-test test-artifacts/phase5-catalog-03
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Index/bin/Release/net10.0/PhotoLibrary.Index.dll --scale-test test-artifacts/phase5-scale-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --smoke-test test-artifacts/phase5-smoke-02
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --map-test test-artifacts/phase5-map-02
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --slideshow-test test-artifacts/phase5-slideshow-01
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --iphone-test test-artifacts/phase5-iphone-01 test-artifacts/iphone-media-final
+runtime/geo-audit/Scripts/python.exe -B tools/probe_sgis_regions.py --self-test .cache/korea-boundaries/sgis-20250630.zip
+```
+
+합성 100만 건 200행 페이지 조회 정방향/역방향 p95 11.01/9.27ms. 기간 필터 포함 순서 대조 통과. 시험용 대형 DB 4개는 제거했다. 이 시간은 대량 지역 검색, 실물 미디어, 이미지 해독 또는 화면 표시 성능이 아니다. 오프라인 설정 재로드와 캐시 누락 시 모의 HTTP 0건, 지역 분석 취소·서울 후보·기간 결합·슬라이드 시작, 보정/해제와 잘못된 보정 백업 거부, 합성 MOV 자정/시차·좌표를 확인했다. VLC 하드웨어·오디오 경고가 있으며 실제 소리와 사용자 아이폰 파일은 미검증이다.
+
 ## 대용량 목록
 
 기존 DB는 자동으로 변경하지 않는다. 일일 백업은 당일 변경을 놓칠 수 있으므로 검색 최적화 시 별도 백업을 검증한다. 테이블과 기존 CLI 상세 조회 계약은 유지한다. 개인 DB 대신 디스크에 합성한 DB만 사용한다.

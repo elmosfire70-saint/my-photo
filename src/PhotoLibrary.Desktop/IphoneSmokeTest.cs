@@ -45,7 +45,8 @@ internal static class IphoneSmokeTest
         {
             window.PhotoList.SelectedItem = items.Single(item => item.Record.RelativePath == name);
             await window.PreviewTask;
-            Check(window.Metadata.Text.Contains("영상 위치는 아직 미추출"), "video GPS not falsely reported absent " + name);
+            Check(window.Metadata.Text.Contains("정보 없음(위치 추정하지 않음)") && window.Metadata.Text.Contains("320 × 180")
+                && window.RawTags.Text.Contains("\"MetadataStatus\":\"read\""), "video probed without invented location " + name);
             var pane = window.VideoPanel;
             var player = pane.Player ?? throw new Exception("FAIL: video player not created");
             player.Mute = true;

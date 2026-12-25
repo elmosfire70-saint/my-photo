@@ -106,7 +106,9 @@ internal static class UiSmokeTest
         await window.PreviewTask;
         Check(window.Preview.Source is BitmapSource { PixelWidth: 2000, PixelHeight: 1400 }, "read-only preview decoded");
         Check(window.Metadata.Text.Contains("37.500000") && window.Metadata.Text.Contains("126.250000")
-            && window.Metadata.Text.Contains("경계 데이터 검증 대기"), "raw GPS shown without invented region");
+            && window.Metadata.Text.Contains("측지기준 미확인") && !window.TagsPanel.IsExpanded
+            && window.RawTags.Text.Contains("GPSLatitude") && !window.Metadata.Text.Contains("GPSLatitude"),
+            "GPS summary separate from collapsed source tags");
         using (var unlocked = new FileStream(jpeg, FileMode.Open, FileAccess.Read, FileShare.None))
             Check(unlocked.Length > 0, "preview released original file handle");
         try

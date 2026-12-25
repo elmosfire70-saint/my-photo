@@ -23,9 +23,9 @@ internal static class ScaleTest
                     WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i+1 < $total)
                     INSERT INTO media SELECT $root,printf('사진-%s%07d.jpg',CASE i%2 WHEN 0 THEN 'A' ELSE 'a' END,i),
                         1,i,100,100,date('2025-12-31',printf('-%d days',i/2500))||'T23:59:59.9999999',
-                        'exif-original-wall-clock',NULL,'{}','{}',NULL FROM seq;
+                        'exif-original-wall-clock',NULL,'{}','{}',NULL,2,NULL,NULL,NULL FROM seq;
                     INSERT INTO media SELECT root||'2',relative_path,length,modified_ticks,width,height,date_text,
-                        date_source,offset_text,exif_json,profiles_json,error FROM media WHERE rowid=1;
+                        date_source,offset_text,exif_json,profiles_json,error,extractor,NULL,NULL,NULL FROM media WHERE rowid=1;
                     """;
                 cmd.Parameters.AddWithValue("$total", total);
                 cmd.Parameters.AddWithValue("$root", root);

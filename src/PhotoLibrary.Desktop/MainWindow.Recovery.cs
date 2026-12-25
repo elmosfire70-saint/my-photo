@@ -15,6 +15,7 @@ public partial class MainWindow
         _root = null;
         _offset = _listedOffset = 0;
         _listedFrom = _listedTo = null;
+        Region.Text = _listedRegion = "";
         RecoveredRoots.ItemsSource = null;
         RecoveredRoots.Visibility = Visibility.Collapsed;
         PhotoList.ItemsSource = null;
@@ -40,6 +41,7 @@ public partial class MainWindow
     {
         if (RecoveredRoots.SelectedItem is not string root) return;
         _root = root;
+        Region.Text = _listedRegion = "";
         _offset = _listedOffset = 0;
         PhotoList.ItemsSource = null;
         FromDate.SelectedDate = ToDate.SelectedDate = null;

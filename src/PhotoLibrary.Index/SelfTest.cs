@@ -150,8 +150,15 @@ internal static class SelfTest
         using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = legacy, Pooling = false }.ToString()))
         {
             connection.Open();
+            connection.CreateCollation("WINPATH", StringComparer.OrdinalIgnoreCase.Compare);
             using var drop = connection.CreateCommand();
-            drop.CommandText = "DROP INDEX media_page";
+            drop.CommandText = """
+                ALTER TABLE media DROP COLUMN region;
+                ALTER TABLE media DROP COLUMN original_source;
+                ALTER TABLE media DROP COLUMN original_date;
+                ALTER TABLE media DROP COLUMN extractor;
+                PRAGMA user_version=1;
+                """;
             drop.ExecuteNonQuery();
         }
         var before = Catalog.Page(legacy, root, null, null, 200);
@@ -161,7 +168,58 @@ internal static class SelfTest
         Check(before.SequenceEqual(Catalog.Page(legacy, root, null, null, 200))
             && Catalog.List(snapshot).SequenceEqual(Catalog.List(legacy)), "legacy ordering and full backup preserved");
         Catalog.Verify(legacy);
+        var entry = before.Single(x => x.RelativePath == "촬영 A.JPG");
+        Catalog.CorrectDate(legacy, entry, new DateOnly(2024, 2, 29));
+        Check(Catalog.Scan(root, legacy).Skipped == 0, "old extraction version reprocessed");
+        var corrected = Catalog.Page(legacy, root, new(2024, 2, 29), new(2024, 2, 29), 200).Single();
+        Check(corrected.DateSource == "user" && Catalog.Detail(legacy, corrected).OriginalDate == entry.DateText,
+            "date correction and original survive reanalysis");
+        var damaged = Path.Combine(output, "damaged-correction.sqlite");
+        Catalog.Backup(legacy, damaged);
+        Check(Catalog.Inspect(damaged).Count == Catalog.Inspect(legacy).Count, "valid correction survives backup");
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = damaged, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var corrupt = connection.CreateCommand();
+            corrupt.CommandText = "UPDATE media SET original_date=NULL WHERE date_source='user'";
+            corrupt.ExecuteNonQuery();
+        }
+        Expect<IOException>(() => Catalog.Inspect(damaged), "broken correction refused before restore");
+        Catalog.CorrectDate(legacy, corrected, null);
+        Check(Catalog.Page(legacy, root, null, null, 200).Contains(entry), "reset correction restores original");
+        CheckVideo(output);
         Console.WriteLine("PASS: catalog self-test completed");
+    }
+
+    private static void CheckVideo(string output)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(output, "영상 시험")).FullName;
+        var path = Path.Combine(folder, "여행.MOV");
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(VideoMetadata.Bin, "ffmpeg.exe"))
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            ArgumentList = { "-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i", "color=size=160x90:duration=0.2",
+                "-movflags", "use_metadata_tags", "-metadata", "com.apple.quicktime.creationdate=2024-03-01T00:00:01+0900",
+                "-metadata", "creation_time=2024-02-29T15:00:01Z", "-metadata", "com.apple.quicktime.location.ISO6709=+37.5665+126.9780+012.3/",
+                "-metadata", "com.apple.quicktime.model=Test Phone", path }
+        })!;
+        process.WaitForExit();
+        Check(process.ExitCode == 0, "synthetic MOV generated");
+        var hash = SHA256.HashData(File.ReadAllBytes(path));
+        var db = Path.Combine(output, "video.sqlite");
+        Catalog.Scan(folder, db);
+        var row = Catalog.List(db).Single();
+        Check(row.DateText == "2024-03-01T00:00:01.0000000" && row.Offset == "+09:00"
+            && row.DateSource == "quicktime-original" && row.Width == 160 && row.ExifJson.Contains("Test Phone"),
+            "MOV local midnight takes precedence over UTC creation");
+        Check(GpsMetadata.Read(row.ExifJson).Coordinates == new GpsCoordinates(37.5665, 126.978)
+            && hash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(path))), "MOV GPS and original bytes");
+        var tags = new VideoMetadata { Tags = { ["creation_time"] = "2024-02-29T23:59:59" } };
+        Check(tags.Capture() is { Offset: null, Source: "video-created" }, "no timezone guessed");
+        tags.Tags["location"] = "-33.8650+151.2090/";
+        Check(GpsMetadata.Read(JsonSerializer.Serialize(tags)).Coordinates == new GpsCoordinates(-33.865,151.209), "southern video GPS");
+        tags.Tags["location"] = "+91.0000-181.0000/";
+        Check(GpsMetadata.Read(JsonSerializer.Serialize(tags)).Error == "GPS_INVALID_VALUE", "out-of-range video GPS refused");
     }
 
     private static void CheckBackup(string database, string output)

@@ -38,10 +38,18 @@ public partial class MapPane : UserControl, IDisposable
         _delay.Tick += (_, _) => { _delay.Stop(); RenderTask = RenderAsync(); };
     }
 
-    internal void Configure(bool online, string? cacheRoot = null, HttpClient? client = null)
+    private string? _settings;
+    internal void Configure(bool online, string? cacheRoot = null, HttpClient? client = null, string? settings = null)
     {
         if (cacheRoot is not null) _cache = new MapTileCache(cacheRoot, client ?? Client);
+        _settings = null;
+        if (settings is not null)
+        {
+            try { online = new FileInfo(settings).Length < 16 && File.ReadAllText(settings) == "on"; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { online = false; }
+        }
         Online.IsChecked = online;
+        _settings = settings;
         Queue();
     }
 
@@ -52,15 +60,15 @@ public partial class MapPane : UserControl, IDisposable
         if (row is not null)
         {
             var gps = GpsMetadata.Read(row.ExifJson);
-            label = Catalog.IsVideo(row.RelativePath) ? "영상 GPS · 아직 미추출"
+            var unread = Catalog.IsVideo(row.RelativePath) && (gps.Error == "VIDEO_UNREAD" || !row.ExifJson.Contains("\"MediaKind\""));
+            label = unread ? "영상 GPS · 미추출"
                 : row.Error is not null ? "사진 읽기 오류 · 위치 미확정"
                 : gps.Error is not null ? "GPS 누락/형식 오류 · 위치 미확정" : "GPS 정보 없음 · 위치 추정하지 않음";
-            if (!Catalog.IsVideo(row.RelativePath) && row.Error is null && gps.Coordinates is { } coordinates)
+            if (!unread && row.Error is null && gps.Coordinates is { } coordinates)
             {
                 using var document = JsonDocument.Parse(row.ExifJson);
-                var known = document.RootElement.TryGetProperty("GPSMapDatum", out var datum);
-                var wgs84 = known && datum.ValueKind == JsonValueKind.String
-                    && datum.GetString()!.Replace("-", "").Replace(" ", "").Trim('\0').Equals("WGS84", StringComparison.OrdinalIgnoreCase);
+                var known = document.RootElement.TryGetProperty("GPSMapDatum", out _);
+                var wgs84 = GpsMetadata.IsWgs84(document.RootElement);
                 if (known && !wgs84) label = "측지기준 미지원 · 지도 위치 미확정";
                 else if (Math.Abs(coordinates.Latitude) > 85.05112878) label = "지도 위도 표현 범위 밖 · 원본 GPS는 메타데이터에서 확인";
                 else
@@ -139,7 +147,24 @@ public partial class MapPane : UserControl, IDisposable
     private void ChangeZoom(int delta) { _zoom = Math.Clamp(_zoom + delta, 2, 18); Queue(); }
     private void ZoomIn_Click(object sender, RoutedEventArgs e) => ChangeZoom(1);
     private void ZoomOut_Click(object sender, RoutedEventArgs e) => ChangeZoom(-1);
-    private void Online_Changed(object sender, RoutedEventArgs e) => Queue();
+    private void Online_Changed(object sender, RoutedEventArgs e)
+    {
+        Queue();
+        if (_settings is null) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_settings)!);
+            var temp = _settings + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(temp, Online.IsChecked == true ? "on" : "off");
+                File.Move(temp, _settings, true);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { MessageBox.Show("지도 설정을 저장하지 못했습니다. 재시작 시 설정을 확인하세요.\n" + ex.Message); }
+    }
     private void Surface_SizeChanged(object sender, SizeChangedEventArgs e) => Queue();
     private void Surface_MouseWheel(object sender, MouseWheelEventArgs e) { ChangeZoom(e.Delta > 0 ? 1 : -1); e.Handled = true; }
     private void Surface_MouseDown(object sender, MouseButtonEventArgs e)

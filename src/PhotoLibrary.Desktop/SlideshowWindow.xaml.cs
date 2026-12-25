@@ -13,7 +13,7 @@ namespace PhotoLibrary.Desktop;
 public partial class SlideshowWindow : Window
 {
     private const int PageSize = 200;
-    private readonly string _database, _root;
+    private readonly string _database, _root, _region;
     private readonly DateOnly? _from, _to;
     private readonly DispatcherTimer _timer = new();
     private IReadOnlyList<MediaEntry> _page;
@@ -26,11 +26,12 @@ public partial class SlideshowWindow : Window
     internal Task DisplayTask { get; private set; } = Task.CompletedTask;
 
     internal SlideshowWindow(string database, string root, DateOnly? from, DateOnly? to,
-        int position, int seconds, bool autoPlay, string? firstPhoto, MediaEntry[] initialPage)
+        int position, int seconds, bool autoPlay, string? firstPhoto, MediaEntry[] initialPage, string region)
     {
         InitializeComponent();
         _database = database; _root = root; _from = from; _to = to; _position = position;
         _page = initialPage;
+        _region = region;
         if (_page.Count > 0) _pageOffset = position / PageSize * PageSize;
         IntervalSeconds = seconds;
         IntervalInput.Text = seconds.ToString(CultureInfo.InvariantCulture);
@@ -115,7 +116,7 @@ public partial class SlideshowWindow : Window
                         var previous = offset == _pageOffset - PageSize;
                         var anchor = previous ? _page[0] : offset == _pageOffset + PageSize ? _page[^1] : null;
                         var page = Catalog.Page(_database, _root, _from, _to, PageSize, anchor, previous,
-                            offset: anchor is null ? offset : 0);
+                            offset: anchor is null ? offset : 0, region: _region);
                         if (page.Count == 0) break;
                         _page = page;
                         _pageOffset = offset;

@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,7 +15,12 @@ namespace PhotoLibrary.Desktop;
 
 internal sealed record PhotoItem(MediaEntry Record)
 {
-    public string DateLabel => $"{Record.DateText[..19].Replace('T', ' ')} · {(Record.DateSource == "exif-original-wall-clock" ? "촬영일" : "추정 UTC")}";
+    public static string Source(string source) => source switch
+    {
+        "user" => "사용자 보정", "quicktime-original" => "영상 촬영일",
+        "video-created" => "영상 생성일", "exif-original-wall-clock" => "촬영일", _ => "파일 수정 · 추정 UTC"
+    };
+    public string DateLabel => $"{Record.DateText[..19].Replace('T', ' ')} · {Source(Record.DateSource)}";
     public string StateLabel => Record.Error switch { null => Catalog.IsVideo(Record.RelativePath) ? "동영상" : "정상", "UNVERIFIED_FORMAT" => "미검증 형식", _ => "읽기 오류" };
 }
 
@@ -25,6 +31,8 @@ public partial class MainWindow : Window
     private string? _root;
     private int _offset, _listedOffset, _previewVersion, _queryVersion;
     private DateOnly? _listedFrom, _listedTo;
+    private string _listedRegion = "";
+    private CancellationTokenSource? _classification;
     private CancellationTokenSource? _scan;
     private readonly DispatcherTimer _timer;
     private readonly SemaphoreSlim _previewGate = new(1);
@@ -48,8 +56,10 @@ public partial class MainWindow : Window
     public MainWindow(string database, bool onlineMaps = false, string? backupSettings = null, bool checkStartup = false)
     {
         InitializeComponent();
-        MapPanel.Configure(onlineMaps);
         _database = Path.GetFullPath(database);
+        var directory = Path.GetDirectoryName(_database)!;
+        MapPanel.Configure(onlineMaps, Path.Combine(directory, "map-tiles-v1"),
+            settings: checkStartup ? Path.Combine(directory, "online-map.txt") : null);
         _daily = new DailyBackup(backupSettings ?? Path.Combine(Path.GetDirectoryName(_database)!, "backup-settings.json"));
         _recovery = new Recovery(Path.GetDirectoryName(_database)!);
         Loaded += async (_, _) => { if (checkStartup) await OpenStartupAsync(); _dailyTimer.Start(); await RunDailyBackupAsync(); };
@@ -57,6 +67,7 @@ public partial class MainWindow : Window
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _timer.Tick += async (_, _) => { if (_queryTask.IsCompleted) await RefreshRowsAsync(); };
         Closing += OnClosing;
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) _classification?.Cancel(); };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.F11) { e.Handled = true; CreateSlideshow(false)?.ShowDialog(); } };
     }
 
@@ -128,7 +139,7 @@ public partial class MainWindow : Window
         { Status.Text = "사용 가능한 사진함과 진행 중인 DB 작업을 확인하세요."; return; }
         var picker = new SaveFileDialog
         {
-            Title = "검색 최적화 전 DB 백업 · 이미 최적화된 경우 생략",
+            Title = "검색·날짜 보정·지역 기능 업데이트 전 백업 · 이미 적용된 경우 생략",
             FileName = $"photo-before-index-{DateTime.Now:yyyyMMdd-HHmmss}.sqlite",
             Filter = "사진함 DB|*.sqlite", AddToRecent = false, OverwritePrompt = true
         };
@@ -139,7 +150,7 @@ public partial class MainWindow : Window
         try
         {
             Status.Text = await Task.Run(() => Catalog.Optimize(_database, destination))
-                ? "검색 최적화 완료 · 변경 전 백업 " + destination : "이미 최적화된 DB입니다. 새 백업을 만들지 않았습니다.";
+                ? "DB 업데이트 완료 · 다시 수집으로 촬영 정보를 갱신하세요. 백업 " + destination : "이미 최적화된 DB입니다. 새 백업을 만들지 않았습니다.";
         }
         catch (Exception ex) { Status.Text = "검색 최적화 실패 · " + ex.Message; }
         finally { RecoveryBusy(false); }
@@ -181,6 +192,7 @@ public partial class MainWindow : Window
         _queryVersion++;
         _offset = _listedOffset = 0;
         _listedFrom = _listedTo = null;
+        Region.Text = _listedRegion = "";
         PreviousPage.IsEnabled = NextPage.IsEnabled = false;
         PhotoList.ItemsSource = null;
         ResetTimeline();
@@ -228,6 +240,7 @@ public partial class MainWindow : Window
         var from = FromDate.SelectedDate is { } first ? DateOnly.FromDateTime(first) : (DateOnly?)null;
         var to = ToDate.SelectedDate is { } last ? DateOnly.FromDateTime(last) : (DateOnly?)null;
         MediaEntry? anchor = null;
+        var region = move == 0 ? Region.Text.Trim() : _listedRegion;
         if (move != 0)
         {
             if (PhotoList.ItemsSource is not IList<PhotoItem> { Count: > 0 } page) return;
@@ -240,13 +253,14 @@ public partial class MainWindow : Window
         {
             var result = await Task.Run(() => (
                 Rows: Catalog.Page(database, root, from, to, move < 0 ? PageSize : PageSize + 1,
-                    anchor, previous: move < 0, offset: anchor is null ? offset : 0),
+                    anchor, previous: move < 0, offset: anchor is null ? offset : 0, region: region),
                 Months: refreshTimeline ? Catalog.Months(database, root) : null));
             if (_closed || root != _root || database != _database) return;
             // 타임라인은 기간/페이지와 무관하므로 오래된 목록 요청에서도 같은 루트의 집계는 반영합니다.
             if (result.Months is not null) RenderTimeline(result.Months);
             if (version != _queryVersion) return;
             _listedFrom = from; _listedTo = to; _offset = _listedOffset = offset;
+            _listedRegion = region;
             var rows = result.Rows;
             var selected = (PhotoList.SelectedItem as PhotoItem)?.Record.RelativePath;
             var items = rows.Take(PageSize).Select(row => new PhotoItem(row)).ToList();
@@ -258,6 +272,7 @@ public partial class MainWindow : Window
             NextPage.IsEnabled = move < 0 || rows.Count > PageSize;
             PreviousPage.IsEnabled = offset > 0;
             PageLabel.Text = $"{offset / PageSize + 1}쪽 · {items.Count}건";
+            if (region.Length > 0) PageLabel.Text += " · " + region;
         }
         catch (Exception exception)
         {
@@ -269,6 +284,64 @@ public partial class MainWindow : Window
 
     private async void Rescan_Click(object sender, RoutedEventArgs e) { if (_root is not null) await ScanFolderAsync(_root); }
     private void CancelScan_Click(object sender, RoutedEventArgs e) => _scan?.Cancel();
+    private void AllRegions_Click(object sender, RoutedEventArgs e) { Region.Clear(); Apply_Click(sender, e); }
+
+    private async void Classify_Click(object sender, RoutedEventArgs e) => await ClassifyAsync();
+    private void CancelRegion_Click(object sender, RoutedEventArgs e) => _classification?.Cancel();
+
+    internal async Task ClassifyAsync()
+    {
+        if (_root is null || _scan is not null || _backingUp || _unavailable)
+        { Status.Text = "사진 폴더 수집을 마친 뒤 지역을 분석하세요."; return; }
+        using var cancellation = new CancellationTokenSource();
+        _classification = cancellation;
+        _backingUp = true;
+        CancelRegion.Visibility = Visibility.Visible;
+        foreach (UIElement child in LayoutRoot.Children)
+            if (child != StatusBar) child.IsEnabled = false;
+        CancelRegion.Focus();
+        try
+        {
+            await QueryTask;
+            Status.Text = "국가데이터처 SGIS 2025-06-30 · 이 PC에서 지역 후보 분석 중… Esc로 취소";
+            var count = await Task.Run(() => Catalog.Classify(_database, _root, cancellation.Token));
+            Status.Text = $"지역 후보 {count:N0}건 · 국가데이터처 SGIS 2025-06-30 · 시도 또는 시군구 이름으로 검색하세요.";
+            _offset = 0;
+            await RefreshRowsAsync();
+            if (PhotoList.SelectedItem is PhotoItem item) await (PreviewTask = ShowPreviewAsync(item));
+        }
+        catch (OperationCanceledException) { Status.Text = "지역 분석이 취소되었거나 시간이 초과됐습니다."; }
+        catch (Exception ex) { Status.Text = "지역 분석 실패 · " + ex.Message; }
+        finally
+        {
+            CancelRegion.Visibility = Visibility.Collapsed;
+            foreach (UIElement child in LayoutRoot.Children)
+                if (child != StatusBar) child.ClearValue(IsEnabledProperty);
+            _classification = null;
+            _backingUp = false;
+        }
+    }
+
+    private async void Correct_Click(object sender, RoutedEventArgs e) => await CorrectAsync(sender == ResetDate);
+
+    internal async Task CorrectAsync(bool reset)
+    {
+        if (_scan is not null || _backingUp || PhotoList.SelectedItem is not PhotoItem item) return;
+        if (!reset && Correction.SelectedDate is null) { Status.Text = "보정할 날짜를 선택하세요."; return; }
+        DateOnly? date = reset ? null : DateOnly.FromDateTime(Correction.SelectedDate!.Value);
+        RecoveryBusy(true);
+        try
+        {
+            await QueryTask;
+            if (!ReferenceEquals(PhotoList.SelectedItem, item)) return;
+            await Task.Run(() => Catalog.CorrectDate(_database, item.Record, date));
+            _offset = 0;
+            Status.Text = "DB 날짜 변경 완료 · 원본 불변 · 검색 범위를 벗어나면 목록에서 사라질 수 있습니다.";
+            await RefreshRowsAsync(refreshTimeline: true);
+        }
+        catch (Exception ex) { Status.Text = "날짜 보정 실패 · " + ex.Message; }
+        finally { RecoveryBusy(false); }
+    }
     private async void Apply_Click(object sender, RoutedEventArgs e) { _timelineKey = null; UpdateTimelineSelection(); _offset = 0; await RefreshRowsAsync(); }
     private async void Clear_Click(object sender, RoutedEventArgs e) { FromDate.SelectedDate = ToDate.SelectedDate = null; _timelineKey = "all"; UpdateTimelineSelection(); _offset = 0; await RefreshRowsAsync(); }
     private async void Previous_Click(object sender, RoutedEventArgs e) => await RefreshRowsAsync(move: -1);
@@ -352,6 +425,11 @@ public partial class MainWindow : Window
     {
         var version = ++_previewVersion;
         MapPanel.SetPhoto(null);
+        SaveDate.IsEnabled = ResetDate.IsEnabled = false;
+        Correction.SelectedDate = null;
+        TagsPanel.IsExpanded = false;
+        RawTags.Clear();
+        InfoScroll.ScrollToHome();
         Metadata.Text = "";
         VideoPanel.Reset();
         VideoPanel.Visibility = Visibility.Collapsed;
@@ -372,20 +450,40 @@ public partial class MainWindow : Window
         if (version != _previewVersion || _closed) return;
         MapPanel.SetPhoto(row);
         var gps = GpsMetadata.Read(row.ExifJson);
-        var location = Catalog.IsVideo(row.RelativePath) ? "GPS · 영상 위치는 아직 미추출"
+        var location = gps.Error == "VIDEO_UNREAD" ? "GPS · 영상 정보 미추출 · 다시 수집 또는 도구 확인"
             : row.Error is not null ? "GPS · 미검증/읽기 오류로 위치 미확정"
-            : gps.Coordinates is { } point ? FormattableString.Invariant($"원본 EXIF GPS · 위도 {point.Latitude:F6} · 경도 {point.Longitude:F6}")
+            : gps.Coordinates is { } point ? FormattableString.Invariant($"원본 GPS · 위도 {point.Latitude:F6} · 경도 {point.Longitude:F6}")
             : gps.Error == "GPS_INCOMPLETE" ? "GPS · 일부 태그 누락으로 위치 미확정"
             : gps.Error is not null ? "GPS · 형식/값 오류로 위치 미확정"
             : "GPS · 정보 없음(위치 추정하지 않음)";
-        Metadata.Text = $"{row.RelativePath}\n{item.DateLabel} · 오프셋 {row.Offset ?? "정보 없음"}\n상태 {item.StateLabel}\n{location}\n행정구역 자동 분류 · 경계 데이터 검증 대기\n원본 태그 · {row.ExifJson[..Math.Min(20000, row.ExifJson.Length)]}";
+        using var doc = JsonDocument.Parse(gps.Error == "GPS_INVALID_JSON" ? "{}" : row.ExifJson);
+        var tags = doc.RootElement;
+        string Tag(string key) => tags.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()!.Trim('\0', ' ') : "";
+        var device = $"{Tag("Make")} {Tag("Model")}".Trim();
+        var size = row.Width is null ? "해상도 미상" : $"{row.Width} × {row.Height} px";
+        var zone = (row.OriginalSource ?? row.DateSource) == "file-modified-utc-estimated" ? "" : " · " + (row.Offset ?? "시간대 미상");
+        var original = row.OriginalDate is { Length: >= 19 } raw
+            ? $" · {PhotoItem.Source(row.OriginalSource!)} {raw[..19].Replace('T', ' ')}" : "";
+        if (gps.Coordinates is not null)
+        {
+            var accuracy = GpsMetadata.Accuracy(tags);
+            location += $" · {(GpsMetadata.IsWgs84(tags) ? "WGS84" : "측지기준 미확인")} · " +
+                (accuracy is null ? "오차 미상" : $"EXIF 오차 {accuracy:0.##}m");
+            location += "\nSGIS 2025-06-30 · " + (row.Region ?? "지역 분석 전");
+        }
+        Metadata.Text = $"{item.DateLabel}{original}{zone}\n{(device == "" ? "기기 미상" : device)} · {size} · {row.RelativePath}\n{location}";
+        RawTags.Text = row.ExifJson.Length > 20000 ? row.ExifJson[..20000] + "… (일부 표시)" : row.ExifJson;
+        Correction.SelectedDate = DateTime.ParseExact(row.DateText[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        SaveDate.IsEnabled = row.Error is null;
+        ResetDate.IsEnabled = row.DateSource == "user";
         if (row.Error is not null) { PreviewHint.Text = $"{item.StateLabel} · {row.Error} · 원본을 수정하지 않았습니다."; return; }
         if (Catalog.IsVideo(row.RelativePath))
         {
             Viewer.Visibility = Visibility.Collapsed;
             VideoPanel.Visibility = Visibility.Visible;
             ImageTools.IsEnabled = false;
-            PreviewHint.Text = "동영상 · 촬영일/GPS 미추출(파일 수정 UTC 사용) · 원본 변환 없음";
+            PreviewHint.Text = "동영상 · " + item.DateLabel + " · 원본 변환 없음";
             try { await VideoPanel.LoadAsync(row.Root, row.RelativePath); }
             catch (Exception exception) { if (version == _previewVersion && !_closed) PreviewHint.Text = "동영상 열기 실패 · " + exception.Message; }
             return;
@@ -469,12 +567,13 @@ public partial class MainWindow : Window
                 firstPhoto = item.Record.RelativePath;
         }
         var show = new SlideshowWindow(_database, _root, _listedFrom, _listedTo,
-            position, seconds, autoPlay, firstPhoto, initialPage) { Owner = this };
+            position, seconds, autoPlay, firstPhoto, initialPage, _listedRegion) { Owner = this };
         show.Closed += (_, _) => SlideInterval.Text = show.IntervalSeconds.ToString(CultureInfo.InvariantCulture);
         return show;
     }
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        _classification?.Cancel();
         if (_backingUp) { e.Cancel = true; Status.Text = "DB 작업이 끝난 뒤 종료하세요."; return; }
         if (_scan is not null) { e.Cancel = true; _closeAfterScan = true; _scan.Cancel(); Status.Text = "저장된 항목을 보존하고 종료하는 중…"; }
         else { _closed = true; _previewVersion++; _timer.Stop(); _dailyTimer.Stop(); MapPanel.Dispose(); VideoPanel.Dispose(); }

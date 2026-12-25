@@ -1,5 +1,7 @@
 // 원본 EXIF JSON의 GPS 유리수와 방향을 검증해 십진 좌표를 읽습니다.
 using System.Text.Json;
+using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace PhotoLibrary.Index;
 
@@ -8,6 +10,21 @@ public sealed record GpsReadResult(GpsCoordinates? Coordinates, string? Error);
 
 public static class GpsMetadata
 {
+    public static bool IsWgs84(JsonElement tags) =>
+        tags.ValueKind == JsonValueKind.Object && tags.TryGetProperty("GPSMapDatum", out var datum)
+        && datum.ValueKind == JsonValueKind.String
+        && datum.GetString()!.Replace("-", "").Replace(" ", "").Trim('\0').Equals("WGS84", StringComparison.OrdinalIgnoreCase);
+
+    public static double? Accuracy(JsonElement tags)
+    {
+        if (tags.ValueKind == JsonValueKind.Object && tags.TryGetProperty("GPSHPositioningError", out var value)
+            && value.ValueKind == JsonValueKind.Object
+            && value.TryGetProperty("Numerator", out var numerator) && numerator.ValueKind == JsonValueKind.Number
+            && value.TryGetProperty("Denominator", out var denominator) && denominator.ValueKind == JsonValueKind.Number
+            && numerator.TryGetUInt32(out var n) && denominator.TryGetUInt32(out var d) && d != 0) return (double)n / d;
+        return null;
+    }
+
     public static GpsReadResult Read(string json)
     {
         try
@@ -15,6 +32,22 @@ public static class GpsMetadata
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return new(null, "GPS_INVALID_JSON");
+            if (root.TryGetProperty("MediaKind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == "video")
+            {
+                if (!root.TryGetProperty("Tags", out var tags) || tags.ValueKind != JsonValueKind.Object
+                    || !root.TryGetProperty("MetadataStatus", out var status) || status.ValueKind != JsonValueKind.String
+                    || status.GetString() != "read") return new(null, "VIDEO_UNREAD");
+                foreach (var key in new[] { "com.apple.quicktime.location.ISO6709", "location", "location-eng" })
+                {
+                    if (!tags.TryGetProperty(key, out var location) || location.ValueKind != JsonValueKind.String) continue;
+                    var match = Regex.Match(location.GetString()!, @"^([+-][0-9]{2}(?:\.[0-9]+)?)([+-][0-9]{3}(?:\.[0-9]+)?)(?:[+-][0-9]+(?:\.[0-9]+)?)?/?$");
+                    if (!match.Success || !double.TryParse(match.Groups[1].Value, CultureInfo.InvariantCulture, out var lat)
+                        || !double.TryParse(match.Groups[2].Value, CultureInfo.InvariantCulture, out var lon)
+                        || Math.Abs(lat) > 90 || Math.Abs(lon) > 180) return new(null, "GPS_INVALID_VALUE");
+                    return new(new(lat, lon), null);
+                }
+                return new(null, null);
+            }
             var names = new[] { "GPSLatitude", "GPSLongitude", "GPSLatitudeRef", "GPSLongitudeRef" };
             var present = names.Count(name => root.TryGetProperty(name, out _));
             if (present == 0) return new(null, null);

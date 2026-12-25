@@ -94,6 +94,15 @@ internal static class MapSmokeTest
         Check(MapMath.Visible(new(0, 180), 3, 600, 120).All(tile => tile.X is >= 0 and < 8 && tile.Y is >= 0 and < 8), "dateline tiles wrap safely");
         Check(double.IsFinite(MapMath.World(new(90, 0), 4).Y), "polar projection bounded");
         handler.Mode = "ok";
+        var settings = Path.Combine(output, "online-map.txt");
+        var before = handler.Requests;
+        panel.Configure(false, Path.Combine(output, "offline-cache"), client, settings);
+        panel.Online.IsChecked = true;
+        panel.Online.IsChecked = false;
+        panel.Configure(true, Path.Combine(output, "offline-cache"), client, settings);
+        await panel.RefreshNowAsync();
+        Check(panel.Online.IsChecked == false && File.ReadAllText(settings) == "off" && handler.Requests == before,
+            "offline persists on reconfiguration, zero HTTP even on cache miss");
         panel.Configure(true, Path.Combine(output, "ui-cache"), client);
         var root = Path.Combine(output, "합성 사진"); Directory.CreateDirectory(root);
         var path = Path.Combine(root, "gps.jpg");
@@ -104,6 +113,10 @@ internal static class MapSmokeTest
             exif.SetValue(ExifTag.GPSLatitude, new[] { new Rational(37u), new Rational(30u), new Rational(0u) });
             exif.SetValue(ExifTag.GPSLongitude, new[] { new Rational(126u), new Rational(15u), new Rational(0u) });
             exif.SetValue(ExifTag.GPSMapDatum, "WGS-84"); image.SetProfile(exif); image.Write(path);
+            exif.SetValue(ExifTag.GPSLatitude, new[] { new Rational(37u), new Rational(33u), new Rational(594u,10u) });
+            exif.SetValue(ExifTag.GPSLongitude, new[] { new Rational(126u), new Rational(58u), new Rational(408u,10u) });
+            exif.SetValue(ExifTag.DateTimeOriginal, "2024:03:01 00:01:00");
+            image.SetProfile(exif); image.Write(Path.Combine(root, "seoul.jpg"));
         }
         using (var image = new MagickImage(MagickColors.Beige, 300, 200)) image.Write(Path.Combine(root, "plain.png"));
         var hashes = Directory.GetFiles(root).ToDictionary(file => file, file => SHA256.HashData(File.ReadAllBytes(file)));
@@ -136,6 +149,39 @@ internal static class MapSmokeTest
         window.PhotoList.SelectedItem = gps; await window.PreviewTask; await panel.RefreshNowAsync();
         panel.TileStatus.Text = "합성 지도 타일 · 실제 지도 아님";
         Capture(window, Path.Combine(output, "map-synthetic.png"));
+        var pending = window.ClassifyAsync();
+        window.CancelRegion.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        await pending;
+        Check(window.Status.Text.Contains("취소") && window.ChooseFolder.IsEnabled, "cancel rolls back classification and restores controls");
+        await window.ClassifyAsync();
+        window.Region.Text = "서울";
+        window.FromDate.SelectedDate = window.ToDate.SelectedDate = new DateTime(2024, 3, 1);
+        await window.RefreshRowsAsync();
+        Check(window.PhotoList.Items.Count == 1, "SGIS candidate + date filter: " + window.Status.Text);
+        window.PhotoList.SelectedIndex = 0;
+        await window.PreviewTask;
+        Check(window.Metadata.Text.Contains("서울특별시 중구") && window.Metadata.Text.Contains("오차 미상")
+            && window.Metadata.Text.Contains("후보"), "local candidate status and uncertainty");
+        window.FromDate.SelectedDate = window.ToDate.SelectedDate = null;
+        await window.RefreshRowsAsync();
+        window.Correction.SelectedDate = new DateTime(2024, 2, 29);
+        await window.CorrectAsync(false);
+        await window.PreviewTask;
+        Check(window.Metadata.Text.Contains("사용자 보정") && window.Metadata.Text.Contains("2024-03-01")
+            && window.ResetDate.IsEnabled, "date change displays original and user correction");
+        await window.CorrectAsync(true);
+        await window.PreviewTask;
+        Check(!window.ResetDate.IsEnabled && window.Metadata.Text.Contains("2024-03-01"), "date reset in filtered UI");
+        window.PhotoList.SelectedIndex = -1;
+        var show = window.CreateSlideshow(true)!;
+        show.Show();
+        await show.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+        await show.DisplayTask;
+        Check(show.Current?.RelativePath == "seoul.jpg", "slideshow starts inside applied region without selection");
+        show.Close();
+        window.FromDate.SelectedDate = window.ToDate.SelectedDate = new DateTime(2024, 2, 29);
+        await window.RefreshRowsAsync();
+        Check(window.PhotoList.Items.Count == 0, "region filter respects month boundary");
         Check(hashes.All(pair => pair.Value.SequenceEqual(SHA256.HashData(File.ReadAllBytes(pair.Key)))), "synthetic source hashes unchanged");
         File.WriteAllText(Path.Combine(output, "result.txt"), "PASS: map GPS, HTTP caching, projection and UI; fake HTTP only.");
     }
