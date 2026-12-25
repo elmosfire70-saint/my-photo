@@ -9,6 +9,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="MyPhoto.Installed" Value="true" Condition="'$(MyPhotoInstaller)' == 'true'" />
     <ProjectReference Include="../PhotoLibrary.Index/PhotoLibrary.Index.csproj" />
     <PackageReference Include="LibVLCSharp.WPF" Version="3.10.2" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />

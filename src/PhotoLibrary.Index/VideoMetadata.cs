@@ -9,8 +9,11 @@ namespace PhotoLibrary.Index;
 
 internal sealed class VideoMetadata
 {
-    internal static readonly string Project = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
-    internal static readonly string Bin = Path.Combine(Project, "runtime/ffmpeg-fixtures-8.1.2/ffmpeg-8.1.2-essentials_build/bin");
+    internal static readonly bool Installed = AppContext.TryGetSwitch("MyPhoto.Installed", out var installed) && installed;
+    internal static readonly string Project = Installed ? AppContext.BaseDirectory
+        : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+    internal static readonly string Bin = Installed ? Project
+        : Path.Combine(Project, "runtime/ffmpeg-fixtures-8.1.2/ffmpeg-8.1.2-essentials_build/bin");
     private static readonly string Probe = Path.Combine(Bin, "ffprobe.exe");
     private static readonly Lazy<bool> Available = new(() =>
     {

@@ -39,8 +39,9 @@ internal static class IphoneSmokeTest
             still.SetProfile(exif);
             still.Write(Path.Combine(root, live));
         }
-        var ffmpeg = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-            "../../../../../runtime/ffmpeg-fixtures-8.1.2/ffmpeg-8.1.2-essentials_build/bin/ffmpeg.exe"));
+        var ffmpeg = Path.GetFullPath("runtime/ffmpeg-fixtures-8.1.2/ffmpeg-8.1.2-essentials_build/bin/ffmpeg.exe");
+        using (var tool = File.OpenRead(ffmpeg))
+            Check(Convert.ToHexString(SHA256.HashData(tool)) == "1326DDE4C84FF1F96FE6B8916C5BED29E163E9B5DCCF995F6F3DB069D143EC5E", "fixture generator hash");
         using (var remux = Process.Start(new ProcessStartInfo(ffmpeg)
         {
             UseShellExecute = false, CreateNoWindow = true,

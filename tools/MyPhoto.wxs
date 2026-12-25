@@ -1,0 +1,26 @@
+<!-- 내 사진함을 현재 사용자 전용 프로그램 폴더에 설치합니다. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="내 사진함" Manufacturer="MyPhoto" Version="$(Version)"
+           UpgradeCode="89EEBBA3-FC37-4670-A445-BADF77676070" Scope="perUser"
+           Language="1042" Codepage="949" Compressed="yes">
+    <SummaryInformation Codepage="949" />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="이미 더 높은 버전의 내 사진함이 설치되어 있습니다." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="MyPhoto" />
+      </Directory>
+    </StandardDirectory>
+    <Icon Id="Photo.ico" SourceFile="$(Payload)\PhotoLibrary.Desktop.exe" />
+    <Property Id="ARPPRODUCTICON" Value="Photo.ico" />
+    <Feature Id="Main" Title="내 사진함" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <Component Id="Shortcuts" Directory="INSTALLFOLDER" Guid="6B457650-7CD8-4E14-B8DC-54F22970D52F">
+        <RemoveFolder Id="EmptyPrograms" Directory="UserPrograms" On="uninstall" />
+        <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="내 사진함" WorkingDirectory="INSTALLFOLDER" Target="[INSTALLFOLDER]PhotoLibrary.Desktop.exe" />
+        <Shortcut Id="Desktop" Directory="DesktopFolder" Name="내 사진함" WorkingDirectory="INSTALLFOLDER" Target="[INSTALLFOLDER]PhotoLibrary.Desktop.exe" />
+        <RegistryValue Root="HKCU" Key="Software\MyPhoto\Installer" Name="Shortcuts" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>

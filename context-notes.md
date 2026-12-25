@@ -1,5 +1,26 @@
 # 결정 기록
 
+## 9단계 Windows 설치본
+
+현재 사용자용 x64 패키지를 만들고 설치 대상에서 개인 DB·캐시·원본·시험 자료를 제외한다. 영상 태그에는 해시를 고정한 ffprobe만 필요하다. SGIS 원본과 개발용 Python 환경은 기존 결정대로 번들에 넣지 않는다.
+
+WiX 5.0.2의 사용자 전용 MSI로 구성했다. 설치본의 런타임 설정으로 개발용 상대 경로 탐색을 차단한다. MYPHOTO_SGIS_ROOT가 지정된 경우에만 별도 지역 분석 환경을 쓴다. 사용자별 HKCU 키를 디렉터리 단위로 관리하고, ICE64에서 발견된 중복 부모 경로와 빈 중간 폴더 문제는 디렉터리 트리를 한 번만 선언하고 비어 있을 때만 제거하도록 처리했다. 공용 설치 관련 ICE91 안내는 개인용 빌드 검증에서 제외했다.
+
+검증 명령은 프로젝트 루트에서 아래와 같다. 재실행 시 새로운 시험 경로를 사용한다.
+
+    ./tools/Build-Installer.ps1 -Dotnet E:/tools/dotnet10/dotnet.exe
+    E:/tools/dotnet10/dotnet.exe build src/PhotoLibrary.Desktop -c Release -p:RestoreLockedMode=true
+    msiexec.exe /a E:\Codex\photo-library\dist\MyPhoto-0.9.0-win-x64.msi /qn /norestart TARGETDIR=E:\Codex\photo-library\test-artifacts\phase9-extract02 /L*v E:\Codex\photo-library\test-artifacts\phase9-extract02.log
+    $exe = './test-artifacts/phase9-extract02/LocalApp/Programs/MyPhoto/PhotoLibrary.Desktop.exe'
+    & $exe --smoke-test test-artifacts/phase9-smoke-02
+    & $exe --slideshow-test test-artifacts/phase9-slideshow-02
+    & $exe --raw-test test-artifacts/phase9-raw-02 test-artifacts/phase8-samples
+    & $exe --iphone-test test-artifacts/phase9-iphone-02 test-artifacts/iphone-media-final
+    $env:MYPHOTO_SGIS_ROOT = (Get-Location).Path
+    & $exe --map-test test-artifacts/phase9-map-02
+
+빌드·MSI 검증·추출과 WPF 5종 모두 통과. 관리자 이미지 추출본 695개 파일의 SHA256이 게시물과 일치했다. MSI 테이블에서 바로가기 2개, 설치 위치와 업그레이드·제거 규칙을 확인했다. e_sqlite3.dll 언어 리소스 부재로 WiX가 기본값 0을 사용했고 VLC에서 오디오 형식 협상 및 GPU 관련 로그가 있었다. 실제 음질·장시간 재생, 사용자 계정의 설치·업데이트·제거와 코드 서명은 검증하지 않았다.
+
 ## 8단계 RAW
 
 기존 Magick.NET Q8 x64 15.0.0의 Notice에서 LibRaw 0.22.2를 확인했다. 기존 미검증 RAW 행은 오류 행이라 재수집 대상이며 별도 DB 변경은 필요 없다. 원본 적용·현상 편집·설치는 범위 밖이다.

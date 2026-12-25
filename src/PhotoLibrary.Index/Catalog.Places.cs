@@ -38,11 +38,17 @@ public static partial class Catalog
     {
         using var db = Open(Path.GetFullPath(database), create: false, verify: true);
         RequireEnhanced(db);
+        var tools = VideoMetadata.Installed ? Environment.GetEnvironmentVariable("MYPHOTO_SGIS_ROOT") : VideoMetadata.Project;
+        if (string.IsNullOrEmpty(tools) || !Path.IsPathFullyQualified(tools)
+            || !File.Exists(Path.Combine(tools, "runtime/geo-audit/Scripts/python.exe"))
+            || !File.Exists(Path.Combine(tools, "tools/probe_sgis_regions.py"))
+            || !File.Exists(Path.Combine(tools, ".cache/korea-boundaries/sgis-20250630.zip")))
+            throw new IOException("별도 지역 분석 도구와 경계 자료가 필요합니다. MYPHOTO_SGIS_ROOT 설정을 확인하세요.");
         using var worker = new Process
         {
-            StartInfo = new ProcessStartInfo(Path.Combine(VideoMetadata.Project, "runtime/geo-audit/Scripts/python.exe"))
+            StartInfo = new ProcessStartInfo(Path.Combine(tools, "runtime/geo-audit/Scripts/python.exe"))
             {
-                WorkingDirectory = VideoMetadata.Project, CreateNoWindow = true, UseShellExecute = false,
+                WorkingDirectory = tools, CreateNoWindow = true, UseShellExecute = false,
                 RedirectStandardInput = true, RedirectStandardOutput = true,
                 ArgumentList = { "-E", "-s", "-B", "tools/probe_sgis_regions.py", "--candidates", ".cache/korea-boundaries/sgis-20250630.zip" }
             }
