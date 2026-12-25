@@ -25,8 +25,10 @@ internal sealed record PhotoItem(MediaEntry Record)
     public string DateLabel => $"{Record.DateText[..19].Replace('T', ' ')} · {Source(Record.DateSource)}";
     public string StateLabel => Record.Error switch
     {
-        "UNVERIFIED_FORMAT" => "미검증 형식",
+        "UNVERIFIED_FORMAT" => "재수집 필요",
+        "RAW_UNREADABLE" => "RAW 오류",
         not null => "읽기 오류",
+        _ when Catalog.IsRaw(Record.RelativePath) => "RAW · " + Path.GetExtension(Record.RelativePath)[1..].ToUpperInvariant(),
         _ when Record.IsLive => Catalog.IsVideo(Record.RelativePath) ? "LIVE 영상" : "LIVE 사진",
         _ => Catalog.IsVideo(Record.RelativePath) ? "동영상" : "정상"
     };
@@ -487,6 +489,8 @@ public partial class MainWindow : Window
         var tags = doc.RootElement;
         string Tag(string key) => tags.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()!.Trim('\0', ' ') : "";
+        if (Tag("MediaKind") == "raw" && Tag("MetadataStatus") == "read-failed")
+            location = "RAW 촬영 정보 일부를 읽지 못했습니다. 다시 수집하면 재시도합니다.";
         var device = $"{Tag("Make")} {Tag("Model")}".Trim();
         var size = row.Width is null ? "해상도 미상" : $"{row.Width} × {row.Height} px";
         var zone = (row.OriginalSource ?? row.DateSource) == "file-modified-utc-estimated" ? "" : " · " + (row.Offset ?? "시간대 미상");
@@ -499,12 +503,26 @@ public partial class MainWindow : Window
                 (accuracy is null ? "오차 미상" : $"EXIF 오차 {accuracy:0.##}m");
             location += "\nSGIS 2025-06-30 · " + (row.Region ?? "지역 분석 전");
         }
-        Metadata.Text = $"{item.DateLabel}{original}{zone}\n{(device == "" ? "기기 미상" : device)} · {size} · {item.FullPath}\n{location}";
+        var exposure = Catalog.IsRaw(row.RelativePath)
+            ? string.Join(" · ", new[] { Tag("LensModel"), Tag("FocalLength"), Tag("FNumber"), Tag("ExposureTime"),
+                Tag("ISO") is { Length: > 0 } iso ? "ISO " + iso : "" }.Where(value =>
+                    value is not ("" or "----" or "0 mm" or "f/0.0" or "ISO 0"))) : "";
+        Metadata.Text = $"{item.DateLabel}{original}{zone}\n{(device == "" ? "기기 미상" : device)} · {size} · {item.FullPath}\n"
+            + (exposure.Length > 0 ? exposure + "\n" : "") + location;
         RawTags.Text = row.ExifJson.Length > 20000 ? row.ExifJson[..20000] + "… (일부 표시)" : row.ExifJson;
         Correction.SelectedDate = DateTime.ParseExact(row.DateText[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture);
         SaveDate.IsEnabled = row.Error is null;
         ResetDate.IsEnabled = row.DateSource == "user";
-        if (row.Error is not null) { PreviewHint.Text = $"{item.StateLabel} · {row.Error} · 원본을 수정하지 않았습니다."; return; }
+        if (row.Error is not null)
+        {
+            PreviewHint.Text = row.Error switch
+            {
+                "UNVERIFIED_FORMAT" => "이전 수집 기록입니다. ‘다시 수집’을 눌러 RAW 정보를 갱신하세요.",
+                "RAW_UNREADABLE" => "RAW를 읽을 수 없습니다. 손상되었거나 지원되지 않는 기종·압축 방식일 수 있습니다.",
+                _ => $"{item.StateLabel} · {row.Error} · 원본을 수정하지 않았습니다."
+            };
+            return;
+        }
         if (Catalog.IsVideo(row.RelativePath))
         {
             Viewer.Visibility = Visibility.Collapsed;
@@ -530,7 +548,8 @@ public partial class MainWindow : Window
                 LiveButton.Content = "▶ LIVE 재생";
                 LiveButton.Visibility = Visibility.Visible;
             }
-            PreviewHint.Text = $"{bitmap.PixelWidth} × {bitmap.PixelHeight} 미리보기 · 긴 변 최대 2400px · 드래그 이동 · Ctrl+휠 확대";
+            PreviewHint.Text = (Catalog.IsRaw(row.RelativePath) ? item.StateLabel + " · " : "")
+                + $"{bitmap.PixelWidth} × {bitmap.PixelHeight} 미리보기 · 긴 변 최대 2400px · 드래그 이동 · Ctrl+휠 확대";
             FitPreview();
         }
         catch (Exception exception) { if (version == _previewVersion && !_closed) PreviewHint.Text = "미리보기 실패 · " + exception.Message; }

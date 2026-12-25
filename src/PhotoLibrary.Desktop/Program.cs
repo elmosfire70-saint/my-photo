@@ -10,9 +10,10 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args.Length != 0 && args is not ["--smoke-test", _] && args is not ["--slideshow-test", _]
-            && args is not ["--map-test", _] && args is not ["--map-live-test", _] && args is not ["--iphone-test", _, _])
+            && args is not ["--map-test", _] && args is not ["--map-live-test", _] && args is not ["--iphone-test", _, _]
+            && args is not ["--raw-test", _, _])
         {
-            Console.Error.WriteLine("Usage: PhotoLibrary.Desktop [--smoke-test OUT | --slideshow-test OUT | --map-test OUT | --map-live-test OUT | --iphone-test OUT FIXTURES]");
+            Console.Error.WriteLine("Usage: PhotoLibrary.Desktop [--smoke-test OUT | --slideshow-test OUT | --map-test OUT | --map-live-test OUT | --iphone-test OUT FIXTURES | --raw-test OUT FIXTURES]");
             return 1;
         }
         var testing = args.Length > 0;
@@ -38,6 +39,7 @@ internal static class Program
                 try
                 {
                     if (args[0] == "--iphone-test") await IphoneSmokeTest.RunAsync(window, args[1], args[2]);
+                    else if (args[0] == "--raw-test") await RawSmokeTest.RunAsync(window, args[1], args[2]);
                     else if (args[0] == "--slideshow-test") await SlideshowSmokeTest.RunAsync(window, args[1]);
                     else if (args[0] is "--map-test" or "--map-live-test") await MapSmokeTest.RunAsync(window, args[1], args[0] == "--map-live-test");
                     else await UiSmokeTest.RunAsync(window, args[1]);

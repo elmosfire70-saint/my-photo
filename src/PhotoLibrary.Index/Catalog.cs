@@ -41,8 +41,10 @@ public static partial class Catalog
     private const string PageIndex = "CREATE INDEX media_page ON media(root,date_text DESC,relative_path ASC)";
     private static readonly HashSet<string> Supported = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".avif", ".heic", ".heif" };
-    private static readonly HashSet<string> Unverified = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> RawFormats = new(StringComparer.OrdinalIgnoreCase)
         { ".cr2", ".cr3", ".nef", ".arw", ".dng" };
+
+    public static bool IsRaw(string path) => RawFormats.Contains(Path.GetExtension(path));
 
     public static bool IsVideo(string path) => Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase)
         || Path.GetExtension(path).Equals(".mov", StringComparison.OrdinalIgnoreCase);
@@ -87,7 +89,7 @@ public static partial class Catalog
         {
             cancellation.ThrowIfCancellationRequested();
             var extension = Path.GetExtension(path);
-            if (!Supported.Contains(extension) && !Unverified.Contains(extension) && !IsVideo(path)) continue;
+            if (!Supported.Contains(extension) && !RawFormats.Contains(extension) && !IsVideo(path)) continue;
             var relative = Path.GetRelativePath(root, path);
             var file = new FileInfo(path);
             var length = file.Length;
@@ -113,8 +115,7 @@ public static partial class Catalog
             var exifJson = "{}";
             var profilesJson = "{}";
             string? error = null;
-            if (Unverified.Contains(extension)) error = "UNVERIFIED_FORMAT";
-            else if (IsVideo(path))
+            if (IsVideo(path))
             {
                 var video = VideoMetadata.Read(path, cancellation);
                 file.Refresh();
@@ -135,22 +136,40 @@ public static partial class Catalog
                 {
                     using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
                     using var image = new MagickImage();
-                    image.Ping(stream);
+                    var raw = IsRaw(path);
+                    if (raw) image.Ping(path, new MagickReadSettings { Format = MagickFormat.Dng });
+                    else image.Ping(stream);
                     width = image.Width;
                     height = image.Height;
-                    var exif = image.GetExifProfile();
-                    if (readLive) liveId = AppleIdentifier(exif?.GetValue(ExifTag.MakerNote)?.Value);
-                    exifJson = JsonSerializer.Serialize(exif?.Values.ToDictionary(v => v.Tag.ToString(), v => v.GetValue())
-                        ?? new Dictionary<string, object>());
+                    string? captured;
+                    string? zone;
+                    if (raw)
+                    {
+                        var tags = RawMetadata.Read(stream);
+                        tags.TryAdd("Make", image.GetAttribute("dng:make"));
+                        tags.TryAdd("Model", image.GetAttribute("dng:camera.model.name"));
+                        captured = tags.GetValueOrDefault("DateTimeOriginal") as string;
+                        zone = tags.GetValueOrDefault("OffsetTimeOriginal") as string;
+                        if (tags.ContainsKey("MetadataStatus")) version = 0;
+                        exifJson = JsonSerializer.Serialize(tags);
+                    }
+                    else
+                    {
+                        var exif = image.GetExifProfile();
+                        if (readLive) liveId = AppleIdentifier(exif?.GetValue(ExifTag.MakerNote)?.Value);
+                        exifJson = JsonSerializer.Serialize(exif?.Values.ToDictionary(v => v.Tag.ToString(), v => v.GetValue())
+                            ?? new Dictionary<string, object>());
+                        captured = exif?.GetValue(ExifTag.DateTimeOriginal)?.Value;
+                        zone = exif?.GetValue(ExifTag.OffsetTimeOriginal)?.Value;
+                    }
                     profilesJson = JsonSerializer.Serialize(image.ProfileNames.ToDictionary(name => name,
                         name => Convert.ToBase64String(image.GetProfile(name)!.ToByteArray())));
-                    var captured = exif?.GetValue(ExifTag.DateTimeOriginal)?.Value;
                     if (DateTime.TryParseExact(captured, "yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture,
                         DateTimeStyles.None, out var parsed))
                     {
                         date = parsed.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff", CultureInfo.InvariantCulture);
                         dateSource = "exif-original-wall-clock";
-                        offset = exif?.GetValue(ExifTag.OffsetTimeOriginal)?.Value;
+                        offset = zone;
                     }
                     file.Refresh();
                     if (!file.Exists || file.Length != length || file.LastWriteTimeUtc != modified)
@@ -158,7 +177,8 @@ public static partial class Catalog
                 }
                 catch (Exception exception) when (exception is MagickException or IOException or UnauthorizedAccessException)
                 {
-                    error = exception is MagickException and not MagickBlobErrorException ? "INVALID_IMAGE" : "READ_FAILED_OR_CHANGED";
+                    error = exception is MagickException and not MagickBlobErrorException
+                        ? (IsRaw(path) ? "RAW_UNREADABLE" : "INVALID_IMAGE") : "READ_FAILED_OR_CHANGED";
                     width = height = null;
                     exifJson = profilesJson = "{}";
                     date = modified.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff", CultureInfo.InvariantCulture);

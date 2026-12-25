@@ -67,8 +67,8 @@ internal static class SelfTest
         var resumed = Catalog.Scan(root, database);
         Check(resumed.Written == 5 - completed && resumed.Skipped == completed, "resume skips committed healthy item and retries errors");
         var rows = Catalog.List(database);
-        Check(rows.Count == 5 && rows.Count(row => row.Error is not null) == 2, "corrupt and unverified files isolated");
-        Check(rows.Any(row => row.Error == "UNVERIFIED_FORMAT") && rows.Any(row => row.Error == "INVALID_IMAGE"), "distinct error reasons");
+        Check(rows.Count == 5 && rows.Count(row => row.Error is not null) == 2, "corrupt JPEG and RAW isolated");
+        Check(rows.Any(row => row.Error == "RAW_UNREADABLE") && rows.Any(row => row.Error == "INVALID_IMAGE"), "distinct error reasons");
         var captured = rows.Single(row => row.RelativePath == "촬영 A.JPG");
         Check(captured.DateText == "2020-01-02T03:04:05.0000000" && captured.DateSource == "exif-original-wall-clock"
             && captured.Offset == "+09:00" && captured.Width == 64 && captured.Height == 48, "capture date provenance and dimensions");

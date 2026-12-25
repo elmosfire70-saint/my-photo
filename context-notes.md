@@ -1,5 +1,26 @@
 # 결정 기록
 
+## 8단계 RAW
+
+기존 Magick.NET Q8 x64 15.0.0의 Notice에서 LibRaw 0.22.2를 확인했다. 기존 미검증 RAW 행은 오류 행이라 재수집 대상이며 별도 DB 변경은 필요 없다. 원본 적용·현상 편집·설치는 범위 밖이다.
+
+공개 RAW 5종에서 LibRaw가 생성한 dng:create.date 값은 원본 EXIF보다 9시간 이르고 GPS가 없어도 0도 좌표가 생겼다. 사진별 Perl 실행 비용과 잘못된 시각·위치 추정을 피하려고 촬영 정보는 MetadataExtractor 2.10.0(Apache-2.0)으로 원본 EXIF에서 읽고, RAW 영상은 기존 LibRaw로 처리한다.
+
+공개 사진 6개와 회전·가상 GPS를 넣은 CR2 사본 한 개를 읽기 전용으로 검사했다. ARW·NEF·DNG는 첫 SubIFD에 촬영 정보가 없어 DateTimeOriginal이 들어 있는 디렉터리를 먼저 찾는다. 원본 EXIF 시각, 노출·기종, 좌표 유무, 세로 회전, 2400px 이하 표시, F11과 다음 전환, 재수집 재사용, 파일 해시 불변을 확인했다. [공개 자료 및 제한](docs/raw.md). 개인 사진과 기존 DB는 검사하지 않았다.
+
+최종 Release 빌드 경고·오류 0건, 아래 6가지 검사 모두 exit 0이다. 첫 줄은 시험 사본이 없을 때만 사용한다. 재검사 때는 출력 폴더를 새 이름으로 지정한다.
+
+```powershell
+& 'C:/Program Files/Git/usr/bin/perl.exe' runtime/exiftool-source-13.60/exiftool -o test-artifacts/phase8-samples/rotated.CR2 '-IFD0:Orientation#=6' '-GPSLatitude=37.5' '-GPSLatitudeRef=N' '-GPSLongitude=126.25' '-GPSLongitudeRef=E' '-GPSMapDatum=WGS-84' test-artifacts/phase8-samples/RAW_CANON_40D_SRAW_V103.CR2
+E:/tools/dotnet10/dotnet.exe build src/PhotoLibrary.Desktop -c Release --no-restore
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Index/bin/Release/net10.0/PhotoLibrary.Index.dll --self-test test-artifacts/phase8-catalog-03
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --raw-test test-artifacts/phase8-raw-03 test-artifacts/phase8-samples
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --smoke-test test-artifacts/phase8-smoke-03
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --slideshow-test test-artifacts/phase8-slideshow-03
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --iphone-test test-artifacts/phase8-iphone-03 test-artifacts/iphone-media-final
+E:/tools/dotnet10/dotnet.exe src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --map-test test-artifacts/phase8-map-03
+```
+
 ## 7단계 Live Photo
 
 Apple WWDC16 세션 501과 로컬 ExifTool 13.60 Apple.pm·MakerNotes.pm·QuickTime.pm에서 사진 MakerNote 0x0011과 영상 content.identifier를 대조했다. 파일명·촬영 시각은 근거로 사용하지 않는다. 등록 폴더를 넘어 같은 UUID의 유일한 사진·영상 쌍을 조회한다. 두 행을 병합하거나 이동하지 않으며 재생은 사용자 클릭으로만 시작한다.
