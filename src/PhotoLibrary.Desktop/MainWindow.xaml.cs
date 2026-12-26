@@ -70,7 +70,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         Workspace.SizeChanged += (_, e) => ArrangeLocation(e.NewSize);
         Viewer.SizeChanged += (_, _) => { if (_fitToWindow) FitPreview(); };
-        VideoPanel.LiveFinished += ReturnToStill;
+        VideoPanel.Finished += ReturnToStill;
         Sidebar.SizeChanged += (_, e) =>
         {
             Timeline.Height = Math.Clamp(e.NewSize.Height - 350, 32, 145);
@@ -533,7 +533,7 @@ public partial class MainWindow : Window
             Viewer.Visibility = Visibility.Collapsed;
             VideoPanel.Visibility = Visibility.Visible;
             ImageTools.IsEnabled = false;
-            PreviewHint.Text = "동영상 · " + item.DateLabel + " · 원본 변환 없음";
+            PreviewHint.Text = "동영상 · " + item.DateLabel + " · F11 전체 화면 · 슬라이드쇼에서 끝까지 재생";
             try { await VideoPanel.LoadAsync(row.Root, row.RelativePath); }
             catch (Exception exception) { if (version == _previewVersion && !_closed) PreviewHint.Text = "동영상 열기 실패 · " + exception.Message; }
             return;
@@ -676,12 +676,10 @@ public partial class MainWindow : Window
         if (!SlideshowWindow.TrySeconds(SlideInterval.Text, out var seconds))
         { Status.Text = "슬라이드쇼 간격은 1~300초의 정수로 입력하세요."; SlideInterval.Focus(); return null; }
         if (!autoPlay && PhotoList.SelectedItem is not PhotoItem { Record.Error: null })
-        { Status.Text = "정상 사진을 선택한 뒤 전체 화면을 여세요."; return null; }
-        if (!autoPlay && PhotoList.SelectedItem is PhotoItem selected && Catalog.IsVideo(selected.Record.RelativePath))
-        { Status.Text = "사진 전체 화면에서는 동영상을 재생하지 않습니다."; return null; }
+        { Status.Text = "사진이나 동영상을 선택한 뒤 전체 화면을 여세요."; return null; }
         // 화면 정렬 순번 대신 마지막으로 조회한 페이지의 DB 순번과 파일 경로를 사용한다.
         var position = 0;
-        MediaEntry? firstPhoto = null;
+        MediaEntry? firstItem = null;
         MediaEntry[] initialPage = [];
         if (PhotoList.SelectedItem is PhotoItem item)
         {
@@ -689,12 +687,17 @@ public partial class MainWindow : Window
             { Status.Text = "목록을 새로 조회한 뒤 사진을 다시 선택하세요."; return null; }
             initialPage = page.Select(photo => photo.Record).ToArray();
             position = _listedOffset + page.IndexOf(item);
-            if (item.Record.Error is null && !Catalog.IsVideo(item.Record.RelativePath))
-                firstPhoto = item.Record;
+            if (item.Record.Error is null) firstItem = item.Record;
         }
         var show = new SlideshowWindow(_database, _root, _listedFrom, _listedTo,
-            position, seconds, autoPlay, firstPhoto, initialPage, _listedRegion, _listedCollection) { Owner = this };
-        show.Closed += (_, _) => SlideInterval.Text = show.IntervalSeconds.ToString(CultureInfo.InvariantCulture);
+            position, seconds, autoPlay, firstItem, initialPage, _listedRegion, _listedCollection) { Owner = this };
+        show.Movie.Volume.Value = VideoPanel.Volume.Value;
+        if (VideoPanel.IsVisible) show.StartTime = VideoPanel.StopForFullscreen();
+        show.Closed += (_, _) =>
+        {
+            SlideInterval.Text = show.IntervalSeconds.ToString(CultureInfo.InvariantCulture);
+            VideoPanel.Volume.Value = show.Movie.Volume.Value;
+        };
         return show;
     }
     private void OnClosing(object? sender, CancelEventArgs e)

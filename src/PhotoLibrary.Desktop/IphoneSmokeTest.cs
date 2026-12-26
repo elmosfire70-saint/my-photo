@@ -54,10 +54,21 @@ internal static class IphoneSmokeTest
             await remux.WaitForExitAsync();
             Check(remux.ExitCode == 0, "test movie with Live Photo metadata");
         }
+        foreach (var (file, video, audio) in new[] { ("legacy.AVI", "mpeg4", "mp3"), ("sample.mkv", "copy", "copy"), ("legacy.wmv", "wmv2", "wmav2") })
+        {
+            using var encode = Process.Start(new ProcessStartInfo(ffmpeg)
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                ArgumentList = { "-v", "error", "-nostdin", "-n", "-i", Path.Combine(root, "h264.mp4"),
+                    "-c:v", video, "-c:a", audio, Path.Combine(root, file) }
+            })!;
+            await encode.WaitForExitAsync();
+            Check(encode.ExitCode == 0, "generated " + file);
+        }
         foreach (var path in Directory.GetFiles(root)) File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
         var hashes = Directory.GetFiles(root).ToDictionary(path => path, path => SHA256.HashData(File.ReadAllBytes(path)));
         await window.ScanFolderAsync(root);
-        Check(window.PhotoList.Items.Count == 9, "HEIC/HEIF and video indexed");
+        Check(window.PhotoList.Items.Count == 12, "HEIC/HEIF and video indexed");
         var items = window.PhotoList.Items.Cast<PhotoItem>().ToList();
         foreach (var name in new[] { "example.heic", "alias.HEIF" })
         {
@@ -67,7 +78,7 @@ internal static class IphoneSmokeTest
             await window.PreviewTask;
             Check(window.Preview.Source is BitmapSource { PixelWidth: 1280, PixelHeight: 854 }, "HEIC preview " + name);
         }
-        foreach (var name in new[] { "h264.mp4", "hevc10.mov", "hevc10.mp4" })
+        foreach (var name in new[] { "legacy.AVI", "sample.mkv", "legacy.wmv", "h264.mp4", "hevc10.mov", "hevc10.mp4" })
         {
             window.PhotoList.SelectedItem = items.Single(item => item.Record.RelativePath == name);
             await window.PreviewTask;
@@ -80,10 +91,11 @@ internal static class IphoneSmokeTest
                 "latest stable engine ready without autoplay " + name);
             using var media = player.Media ?? throw new Exception("FAIL: video media missing");
             Click(pane.PlayButton);
-            await UntilAsync(() => player.IsPlaying && player.Time > 250 && media.Statistics is { DecodedVideo: > 0 }, "decode " + name);
+            await UntilAsync(() => player.IsPlaying && player.Time > 250 &&
+                media.Statistics is { DecodedVideo: > 0, DisplayedPictures: > 0, PlayedAudioBuffers: > 0 }, "video and audio output " + name);
             Click(pane.PauseButton);
             await UntilAsync(() => player.State == VLCState.Paused, "pause " + name);
-            Check(media.Statistics is { DecodedAudio: > 0 }, "AAC audio decoded while muted " + name);
+            Check(media.Statistics is { DecodedAudio: > 0 }, "audio decoded while muted " + name);
             var snapshot = Path.Combine(output, name + "-frame.png");
             Check(player.TakeSnapshot(0, snapshot, 0, 0), "decoded video snapshot requested " + name);
             await UntilAsync(() => File.Exists(snapshot) && new FileInfo(snapshot).Length > 512, "snapshot saved " + name);
@@ -150,9 +162,74 @@ internal static class IphoneSmokeTest
         await UntilAsync(() => closing.VideoPanel.Player.IsPlaying, "close test playing");
         closing.Close();
         Check(!closing.IsVisible, "close while playing completes");
+        await CheckMixedAsync(window, items, Path.Combine(output, "catalog.sqlite"));
         Check(hashes.All(pair => pair.Value.SequenceEqual(SHA256.HashData(File.ReadAllBytes(pair.Key)))), "all source hashes unchanged");
-        File.WriteAllText(Path.Combine(output, "result.txt"), "PASS: HEIC/HEIF, H264/AAC MP4, HEVC Main10 MOV/MP4; original hashes unchanged. HDR color accuracy unverified.");
+        File.WriteAllText(Path.Combine(output, "result.txt"), "PASS: HEIC/HEIF, MP4, MOV, AVI, MKV, WMV, fullscreen and mixed show; original hashes unchanged.");
         Console.WriteLine("PASS: iPhone media integration test completed");
+    }
+
+    private static async Task CheckMixedAsync(MainWindow window, List<PhotoItem> items, string database)
+    {
+        string[] order = ["example.heic", "motion.mov", "broken.mp4", "alias.HEIF", "sample.mkv"];
+        for (var i = 0; i < order.Length; i++)
+            Catalog.CorrectDate(database, items.Single(x => x.Record.RelativePath == order[i]).Record, new DateOnly(2035, 1, 5 - i));
+        window.FromDate.SelectedDate = new DateTime(2035, 1, 1);
+        window.ToDate.SelectedDate = new DateTime(2035, 1, 5);
+        await window.RefreshRowsAsync();
+        window.SlideInterval.Text = "1";
+        window.VideoPanel.Volume.Value = 0;
+        window.PhotoList.SelectedIndex = 4;
+        await window.PreviewTask;
+        Check(window.FullScreen.IsEnabled && window.Slideshow.IsEnabled && !window.Zoom.IsEnabled, "video toolbar");
+        Click(window.VideoPanel.PlayButton);
+        await UntilAsync(() => window.VideoPanel.Player!.Time > 1400, "preview before fullscreen");
+        var single = window.CreateSlideshow(false)!;
+        single.Show();
+        try
+        {
+            await UntilAsync(() => single.Movie.Player?.IsPlaying == true && single.Movie.Player.Time > 0, "fullscreen MKV starts");
+            Check(single.Current?.RelativePath == "sample.mkv" && single.Movie.Player!.Time >= 1000
+                && !window.VideoPanel.Player!.IsPlaying && !single.IsPlaying, "fullscreen continues selected movie without overlap");
+            using var movie = single.Movie.Player!.Media!;
+            await UntilAsync(() => movie.Statistics is { DisplayedPictures: > 0, PlayedAudioBuffers: > 0 }, "fullscreen output");
+            Click(single.Movie.PauseButton);
+            await UntilAsync(() => single.Movie.Player!.State == VLCState.Paused, "fullscreen pause");
+            Click(single.Movie.PlayButton);
+            await UntilAsync(() => single.Movie.Player!.IsPlaying, "fullscreen resume");
+            single.Movie.Seek.Value = 0.85;
+            await UntilAsync(() => single.Hint.Text.Contains("재생 완료"), "fullscreen stops after one movie");
+            Check(single.Current?.RelativePath == "sample.mkv" && !single.IsPlaying, "no advance after standalone playback");
+        }
+        finally { single.Close(); }
+        window.PhotoList.SelectedIndex = 0;
+        await window.PreviewTask;
+        var mixed = window.CreateSlideshow(true)!;
+        mixed.Show();
+        try
+        {
+            await UntilAsync(() => mixed.Photo.Source != null, "mixed photo first");
+            await UntilAsync(() => mixed.Movie.Player?.Time > 200, "mixed movie playing");
+            Click(mixed.PlayPause);
+            await UntilAsync(() => mixed.Movie.Player!.State == VLCState.Paused, "mixed pause");
+            await Task.Delay(1100);
+            Check(mixed.Current?.RelativePath == "motion.mov" && !mixed.IsPlaying, "mixed paused past photo interval");
+            Click(mixed.PlayPause);
+            await UntilAsync(() => mixed.Movie.Player!.Time > 1150, "movie outlasts photo timer");
+            await UntilAsync(() => mixed.Current?.RelativePath == "alias.HEIF", "mixed skips invalid video at end of movie");
+            Check(mixed.Photo.Source != null && !mixed.Movie.IsVisible && !mixed.Movie.Player!.IsPlaying, "mixed photo restored");
+            await UntilAsync(() => mixed.Current?.RelativePath == "sample.mkv" && mixed.Movie.Player!.IsPlaying, "mixed next movie");
+            await UntilAsync(() => mixed.Movie.Seek.IsEnabled, "mixed seek enabled");
+            mixed.Movie.Seek.Value = 0.85;
+            await UntilAsync(() => !mixed.IsPlaying && mixed.Hint.Text.Contains("마지막"), "mixed stops at filtered end");
+            Click(mixed.Previous);
+            await mixed.DisplayTask;
+            Check(mixed.Current?.RelativePath == "alias.HEIF" && !mixed.Movie.IsVisible, "mixed previous photo");
+            Click(mixed.Next);
+            await mixed.DisplayTask;
+            await UntilAsync(() => mixed.Movie.Player!.IsPlaying, "manual movie after photo");
+        }
+        finally { mixed.Close(); }
+        Check(!mixed.IsPlaying && !mixed.IsVisible, "mixed close during playback");
     }
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

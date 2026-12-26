@@ -134,22 +134,25 @@
             <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
             <RowDefinition x:Name="DetailsRow" Height="185"/>
           </Grid.RowDefinitions>
-          <WrapPanel x:Name="ImageTools" Grid.ColumnSpan="2" Margin="0,0,0,10">
+          <WrapPanel Grid.ColumnSpan="2" Margin="0,0,0,10">
             <TextBlock Text="미리보기" FontSize="17" FontWeight="Bold" Margin="0,0,10,0"/>
-            <Button Content="화면 맞춤" Click="Fit_Click" Padding="8,4"/>
-            <StackPanel x:Name="RotationTools" Orientation="Horizontal" IsEnabled="False">
-              <Button x:Name="RotateLeft" Content="↺ 90°" FontFamily="Segoe UI Symbol" FontSize="15" Padding="6,2" Margin="0,0,3,0"
-                      Click="Rotate_Click" AutomationProperties.Name="왼쪽으로 90도 회전" ToolTip="미리보기만 왼쪽으로 90° 회전"/>
-              <Button x:Name="RotateRight" Content="↻ 90°" FontFamily="Segoe UI Symbol" FontSize="15" Padding="6,2"
-                      Click="Rotate_Click" AutomationProperties.Name="오른쪽으로 90도 회전" ToolTip="미리보기만 오른쪽으로 90° 회전"/>
+            <StackPanel x:Name="ImageTools" Orientation="Horizontal">
+              <Button Content="화면 맞춤" Click="Fit_Click" Padding="8,4"/>
+              <StackPanel x:Name="RotationTools" Orientation="Horizontal" IsEnabled="False">
+                <Button x:Name="RotateLeft" Content="↺ 90°" FontFamily="Segoe UI Symbol" FontSize="15" Padding="6,2" Margin="0,0,3,0"
+                        Click="Rotate_Click" AutomationProperties.Name="왼쪽으로 90도 회전" ToolTip="미리보기만 왼쪽으로 90° 회전"/>
+                <Button x:Name="RotateRight" Content="↻ 90°" FontFamily="Segoe UI Symbol" FontSize="15" Padding="6,2"
+                        Click="Rotate_Click" AutomationProperties.Name="오른쪽으로 90도 회전" ToolTip="미리보기만 오른쪽으로 90° 회전"/>
+              </StackPanel>
+              <TextBlock Text="확대" VerticalAlignment="Center" Margin="4,0"/>
+              <Slider x:Name="Zoom" Minimum="10" Maximum="800" Value="100" Width="96" ValueChanged="Zoom_ValueChanged"
+                      VerticalAlignment="Center" AutomationProperties.Name="미리보기 확대율"/>
+              <TextBlock Text="{Binding ElementName=Zoom, Path=Value, StringFormat={}{0:0}%}" VerticalAlignment="Center" Width="40" Margin="8,0,0,0"/>
             </StackPanel>
-            <TextBlock Text="확대" VerticalAlignment="Center" Margin="4,0"/>
-            <Slider x:Name="Zoom" Minimum="10" Maximum="800" Value="100" Width="96" ValueChanged="Zoom_ValueChanged"
-                    VerticalAlignment="Center" AutomationProperties.Name="미리보기 확대율"/>
-            <TextBlock Text="{Binding ElementName=Zoom, Path=Value, StringFormat={}{0:0}%}" VerticalAlignment="Center" Width="40" Margin="8,0,0,0"/>
             <StackPanel Orientation="Horizontal">
               <Button x:Name="FullScreen" Content="전체 화면 (F11)" Click="FullScreen_Click" Padding="8,4"/>
-              <Button x:Name="Slideshow" Content="슬라이드쇼" Click="Slideshow_Click" Padding="10,4"/>
+              <Button x:Name="Slideshow" Content="슬라이드쇼" Click="Slideshow_Click" Padding="10,4"
+                      ToolTip="사진은 설정한 간격으로, 동영상은 끝까지 재생한 뒤 다음 항목으로 이동합니다."/>
               <TextBlock Text="간격(초)" VerticalAlignment="Center" Margin="0,0,6,0"/>
               <TextBox x:Name="SlideInterval" Text="5" Width="44" VerticalContentAlignment="Center"
                        ToolTip="1~300초의 정수" AutomationProperties.Name="슬라이드쇼 간격 초"/>

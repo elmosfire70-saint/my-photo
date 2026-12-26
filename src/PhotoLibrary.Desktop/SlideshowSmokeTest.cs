@@ -110,7 +110,7 @@ internal static class SlideshowSmokeTest
             var missing = Path.Combine(root, "199.png");
             var parked = Path.Combine(output, "temporarily-unavailable.png");
             Click(show.PlayPause);
-            await WaitAsync(() => show.HasPreparedPhoto);
+            await WaitAsync(() => show.HasPreparedItem);
             Check(show.Current?.RelativePath == "198.png", "prefetch crosses page without changing current photo");
             File.Move(missing, parked);
             try
@@ -130,7 +130,7 @@ internal static class SlideshowSmokeTest
             show.IntervalInput.Text = "1"; Click(show.ApplyInterval);
             var position = show.Position;
             Key(show, System.Windows.Input.Key.Space);
-            await WaitAsync(() => show.HasPreparedPhoto);
+            await WaitAsync(() => show.HasPreparedItem);
             await WaitAsync(() => show.Position != position);
             Click(show.PlayPause); await show.DisplayTask;
             Check(!show.IsPlaying && show.Current?.RelativePath == "201.png", "real one-second timer advances exactly one photo");

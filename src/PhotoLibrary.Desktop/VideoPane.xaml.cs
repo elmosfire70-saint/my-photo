@@ -16,7 +16,7 @@ public partial class VideoPane : UserControl, IDisposable
     private int _generation;
     private bool _updating, _disposed;
     private bool _live;
-    internal event Action<string?>? LiveFinished;
+    internal event Action<string?>? Finished;
     internal MediaPlayer? Player => _player;
     internal string EngineVersion => _engine?.Version ?? "not initialized";
 
@@ -27,17 +27,21 @@ public partial class VideoPane : UserControl, IDisposable
         _timer.Tick += (_, _) => UpdatePlayback();
     }
 
-    internal async Task LoadAsync(string root, string relativePath, bool live = false)
+    internal async Task LoadAsync(string root, string relativePath, bool live = false, long startTime = 0)
     {
         var path = Catalog.ResolveMediaPath(root, relativePath);
-        if (!Catalog.IsVideo(path)) throw new IOException("MOV/MP4 로컬 파일만 재생합니다.");
-        Reset();
-        var generation = _generation;
+        if (!Catalog.IsVideo(path)) throw new IOException("지원되는 로컬 동영상만 재생합니다.");
+        var generation = ++_generation;
         if (_engine is null)
         {
             Core.Initialize(Path.Combine(AppContext.BaseDirectory, "libvlc", "win-x64"));
-            _engine = new LibVLC("--no-video-title-show", "--no-osd", "--no-metadata-network-access", "--no-sub-autodetect-file");
-            _player = new MediaPlayer(_engine) { Volume = (int)Volume.Value };
+            _engine = new LibVLC("--no-video-title-show", "--no-osd", "--no-metadata-network-access", "--no-sub-autodetect-file",
+                "--aout=directsound,mmdevice");
+            // 이 PC에서 가속 디코더의 프레임 할당 실패를 피하고 단축키는 WPF에서 처리합니다.
+            _player = new MediaPlayer(_engine)
+            {
+                Volume = (int)Volume.Value, EnableHardwareDecoding = false, EnableKeyInput = false
+            };
             Surface.MediaPlayer = _player;
         }
         Information.Text = "로컬 영상 정보 확인 중…";
@@ -46,12 +50,15 @@ public partial class VideoPane : UserControl, IDisposable
         if (_disposed || generation != _generation) return;
         if (status != MediaParsedStatus.Done || !media.Tracks.Any(track => track.TrackType == TrackType.Video))
             throw new IOException("동영상 스트림을 읽을 수 없습니다. 손상·지원하지 않는 형식일 수 있습니다.");
+        Reset();
+        if (startTime > 0 && startTime < media.Duration)
+            media.AddOption(FormattableString.Invariant($":start-time={startTime / 1000.0:F3}"));
         _player!.Media = media;
         PlayButton.IsEnabled = PauseButton.IsEnabled = StopButton.IsEnabled = true;
         Information.Text = $"재생 준비 · LibVLC {EngineVersion} · 재생 버튼을 누르세요.";
         Clock.Text = "00:00 / " + FormatTime(media.Duration);
         _live = live;
-        if (live && !_player.Play()) throw new IOException("Live Photo 영상을 시작할 수 없습니다.");
+        if (live && !Play()) throw new IOException("Live Photo 영상을 시작할 수 없습니다.");
         _timer.Start();
     }
 
@@ -72,16 +79,34 @@ public partial class VideoPane : UserControl, IDisposable
         Information.Text = "동영상을 선택하세요.";
     }
 
+    internal long StopForFullscreen()
+    {
+        if (_player is null || _player.State is not (VLCState.Playing or VLCState.Paused or VLCState.Buffering or VLCState.Opening)) return 0;
+        var time = _player.Time;
+        _player.Stop();
+        return Math.Max(0, time);
+    }
+    internal bool Play()
+    {
+        if (_player is null || !PlayButton.IsEnabled) return false;
+        if (_player.State == VLCState.Paused) _player.SetPause(false);
+        else if (!_player.IsPlaying)
+        {
+            if (_player.State is VLCState.Ended or VLCState.Error) _player.Stop();
+            if (!_player.Play()) return false;
+        }
+        _timer.Start();
+        return true;
+    }
+    internal void Pause() => _player?.SetPause(true);
     private void Play_Click(object sender, RoutedEventArgs e)
     {
-        if (_player is null) return;
-        if (_player.State == VLCState.Paused) _player.SetPause(false);
-        else if (!_player.Play()) Information.Text = "재생을 시작하지 못했습니다.";
+        if (!Play()) Information.Text = "재생을 시작하지 못했습니다.";
     }
-    private void Pause_Click(object sender, RoutedEventArgs e) => _player?.SetPause(true);
+    private void Pause_Click(object sender, RoutedEventArgs e) => Pause();
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
-        if (_live) { LiveFinished?.Invoke(null); return; }
+        if (_live) { Finished?.Invoke(null); return; }
         _player?.Stop();
         Clock.Text = "정지됨";
     }
@@ -96,23 +121,24 @@ public partial class VideoPane : UserControl, IDisposable
     private void UpdatePlayback()
     {
         if (_player is null || _disposed) return;
-        if (_live && _player.State is VLCState.Ended or VLCState.Error)
-        {
-            LiveFinished?.Invoke(_player.State == VLCState.Error ? "LIVE 영상 재생에 실패했습니다." : null);
-            return;
-        }
         _updating = true;
         Seek.IsEnabled = _player.IsSeekable;
         Seek.Value = Math.Clamp(_player.Position, 0, 1);
         _updating = false;
         Clock.Text = FormatTime(_player.Time) + " / " + FormatTime(_player.Length);
-        Information.Text = _player.State switch
+        var state = _player.State;
+        Information.Text = state switch
         {
             VLCState.Error => "재생 실패 · 이 파일의 코덱·손상 상태를 확인하세요.",
             VLCState.Playing => "재생 중 · HDR/Dolby Vision 색상은 기기·디스플레이에 따라 다릅니다.",
             VLCState.Paused => "일시정지", VLCState.Ended => "재생 완료", VLCState.Stopped => "정지됨",
             _ => Information.Text
         };
+        if (state is VLCState.Ended or VLCState.Error)
+        {
+            _timer.Stop();
+            Finished?.Invoke(state == VLCState.Error ? Information.Text : null);
+        }
     }
     private static string FormatTime(long milliseconds) => TimeSpan.FromMilliseconds(Math.Max(0, milliseconds)).ToString(@"hh\:mm\:ss");
     public void Dispose()

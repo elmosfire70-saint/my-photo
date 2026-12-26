@@ -46,8 +46,7 @@ public static partial class Catalog
 
     public static bool IsRaw(string path) => RawFormats.Contains(Path.GetExtension(path));
 
-    public static bool IsVideo(string path) => Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase)
-        || Path.GetExtension(path).Equals(".mov", StringComparison.OrdinalIgnoreCase);
+    public static bool IsVideo(string path) => VideoMetadata.Demuxer(path) is not null;
 
     public static string ResolveMediaPath(string root, string relativePath)
     {
@@ -89,12 +88,13 @@ public static partial class Catalog
         {
             cancellation.ThrowIfCancellationRequested();
             var extension = Path.GetExtension(path);
-            if (!Supported.Contains(extension) && !RawFormats.Contains(extension) && !IsVideo(path)) continue;
+            var demuxer = VideoMetadata.Demuxer(path);
+            if (!Supported.Contains(extension) && !RawFormats.Contains(extension) && demuxer is null) continue;
             var relative = Path.GetRelativePath(root, path);
             var file = new FileInfo(path);
             var length = file.Length;
             var modified = file.LastWriteTimeUtc;
-            var readLive = live && (IsVideo(path) || extension.ToLowerInvariant() is ".jpg" or ".jpeg" or ".heic" or ".heif");
+            var readLive = live && (demuxer == "mov" || extension.ToLowerInvariant() is ".jpg" or ".jpeg" or ".heic" or ".heif");
             var version = readLive ? 3 : Extractor;
             string? liveId = null;
             using var existing = Command(connection,
@@ -115,9 +115,9 @@ public static partial class Catalog
             var exifJson = "{}";
             var profilesJson = "{}";
             string? error = null;
-            if (IsVideo(path))
+            if (demuxer is not null)
             {
-                var video = VideoMetadata.Read(path, cancellation);
+                var video = VideoMetadata.Read(path, demuxer, cancellation);
                 file.Refresh();
                 if (!file.Exists || file.Length != length || file.LastWriteTimeUtc != modified)
                     error = "READ_FAILED_OR_CHANGED";

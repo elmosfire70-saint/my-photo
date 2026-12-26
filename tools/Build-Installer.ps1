@@ -35,7 +35,7 @@ try {
     foreach ($required in 'PhotoLibrary.Desktop.exe','PhotoLibrary.Index.dll','coreclr.dll','e_sqlite3.dll','Magick.Native-Q8-x64.dll','libvlc\win-x64\libvlc.dll','ffprobe.exe') {
         if ("$app\$required" -notin $files.FullName) { throw "필수 파일 누락 $required" }
     }
-    $unexpected = $files.FullName -match '\\win-(x86|arm64)\\|\.(sqlite3?|db)(-.*)?$|\.(zip|heic|jpe?g|mov|mp4)$'
+    $unexpected = $files.FullName -match '\\win-(x86|arm64)\\|\.(sqlite3?|db)(-.*)?$|\.(zip|heic|jpe?g|mov|mp4|avi|mkv|wmv)$'
     if ($unexpected) { throw "설치 범위 외 파일 발견 $unexpected" }
     $dirs = @{ $app = 'INSTALLFOLDER' }
     $xml = @(

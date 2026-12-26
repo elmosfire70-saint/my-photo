@@ -1,4 +1,4 @@
-// 고정된 로컬 ffprobe에서 MOV·MP4의 날짜, 위치, 기기와 해상도를 읽습니다.
+// 고정된 로컬 ffprobe에서 지원 동영상의 날짜, 위치, 기기와 해상도를 읽습니다.
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -9,6 +9,15 @@ namespace PhotoLibrary.Index;
 
 internal sealed class VideoMetadata
 {
+    internal static string? Demuxer(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".mov" or ".mp4" => "mov",
+        ".avi" => "avi",
+        ".mkv" => "matroska",
+        ".wmv" => "asf",
+        _ => null
+    };
+
     internal static readonly bool Installed = AppContext.TryGetSwitch("MyPhoto.Installed", out var installed) && installed;
     internal static readonly string Project = Installed ? AppContext.BaseDirectory
         : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
@@ -29,7 +38,7 @@ internal sealed class VideoMetadata
     public int Width { get; init; }
     public int Height { get; init; }
 
-    internal static VideoMetadata Read(string path, CancellationToken cancellation)
+    internal static VideoMetadata Read(string path, string demuxer, CancellationToken cancellation)
     {
         try
         {
@@ -38,7 +47,7 @@ internal sealed class VideoMetadata
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
                 StandardOutputEncoding = System.Text.Encoding.UTF8, WorkingDirectory = Bin,
-                ArgumentList = { "-v", "quiet", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", "v:0",
+                ArgumentList = { "-v", "quiet", "-protocol_whitelist", "file", "-f", demuxer, "-select_streams", "v:0",
                     "-show_entries", "stream=width,height:format_tags=creation_time,location,location-eng,make,model,com.apple.quicktime.creationdate,com.apple.quicktime.location.ISO6709,com.apple.quicktime.make,com.apple.quicktime.model,com.apple.quicktime.location.accuracy.horizontal,com.apple.quicktime.content.identifier",
                     "-of", "json", "-i", path }
             })!;
