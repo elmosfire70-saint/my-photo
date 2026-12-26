@@ -11,20 +11,22 @@
 - 수집 시 로컬 runtime/ffmpeg-fixtures-8.1.2 아래 고정 해시의 ffprobe를 사용한다. Apple QuickTime creationdate → 컨테이너 creation_time(생성일) → 파일 수정 UTC(추정) 순으로 표시한다. 시차를 따로 보관하며 날짜는 태그의 달력 날짜 기준이다. 기기·해상도와 ISO 6709 부호 있는 십진도 위경도 태그를 읽는다. 시간대와 측지기준을 추측하지 않는다. 도구 누락·실패 시 GPS 미추출과 추정 날짜를 표시하고 다음 수집 때 다시 시도한다. 추출 대상은 일부 태그이며 도분초 형식의 영상 위치와 모든 영상 트랙을 지원하지 않는다.
 - 실제 아이폰 ProRAW·모든 HEIC 변종·4K/60fps·HDR/Dolby Vision 색상·gain map·장시간 재생·모든 하드웨어 호환성은 별도 검증이 필요하다.
 
-## 4K 재생 검사 (0.10.1)
+## 4K 재생 검사 (0.10.2)
 
-미리보기·F11·혼합 슬라이드쇼는 같은 재생기를 사용한다. 3840×2160 이상의 픽셀 수인 HEVC에서만 VLC 하드웨어 디코딩을 허용한다. 지원 여부는 GPU·드라이버에 따라 다르며 WPF 창의 그래픽 설정은 바꾸지 않는다. 다른 영상은 소프트웨어 디코딩으로 재생하고 직접 렌더링을 끈다.
+미리보기·F11·혼합 슬라이드쇼는 같은 재생기를 사용한다. 3840×2160 이상의 픽셀 수인 H.264·HEVC는 VLC 하드웨어 디코딩을 요청한다. 실제 사용 여부는 GPU·드라이버와 코덱 프로필에 따라 다르다. WPF 창의 그래픽 설정은 바꾸지 않는다. 다른 영상은 소프트웨어 디코딩으로 재생하고 직접 렌더링을 끈다. VLC 출력 단계에서 늦은 프레임도 표시하므로 장치가 지속적으로 느리면 표시 지연이 생길 수 있다. 탐색 손잡이는 놓을 때 한 번만 이동한다.
 
 프로젝트 루트의 test-artifacts 폴더에 고정 FFmpeg로 합성 영상을 만든다. 기존 파일을 덮어쓰지 않는다. 출력 폴더는 매번 새 이름을 사용한다.
 
     $ff = './runtime/ffmpeg-fixtures-8.1.2/ffmpeg-8.1.2-essentials_build/bin/ffmpeg.exe'
     & $ff -nostdin -v error -n -f lavfi -i testsrc2=size=3840x2160:rate=60 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 12 -c:v libx265 -preset ultrafast -x265-params pools=6:log-level=error -pix_fmt yuv420p10le -tag:v hvc1 -crf 23 -c:a aac -ac 2 test-artifacts/uhd60.mov
     & $ff -nostdin -v error -n -f lavfi -i testsrc2=size=3840x2160:rate=30 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 12 -c:v libx264 -preset ultrafast -threads 6 -crf 22 -c:a aac -ac 2 test-artifacts/uhd30.mp4
+    & $ff -nostdin -v error -n -f lavfi -i testsrc2=size=3840x2160:rate=60 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 12 -c:v libx264 -preset veryfast -threads 8 -crf 23 -c:a aac -ac 2 test-artifacts/avc60.mp4
     dotnet build src/PhotoLibrary.Desktop -c Release
+    dotnet src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --playback-test test-artifacts/runavc60 avc60.mp4
     dotnet src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --playback-test test-artifacts/run60 uhd60.mov
     dotnet src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --playback-test test-artifacts/run30 uhd30.mp4
 
-F11에서 1초 예열 후 9초간 VLC 표시율(명목의 95% 이상), 표시 대비 손실(2% 이하), 통계 갱신 간격(600ms 미만), 오디오 버퍼 증가를 검사하고 일시정지·뒤로 탐색·재개를 확인한다. 통계는 묶음으로 갱신돼 갱신 간격이 화면 정지 시간을 뜻하지 않는다. CPU 초는 모든 스레드 합계다.
+12초 합성 영상 전용 검사다. F11에서 1초 예열 후 9초간 VLC 표시율(명목의 95% 이상), 재생 시작부터 측정 종료까지 누적 손실 0장, 통계 갱신 간격(600ms 미만), 오디오 버퍼 증가를 검사하고 드래그·뒤로 탐색·일시정지·재개를 확인한다. 통계는 묶음으로 갱신돼 갱신 간격이 화면 정지 시간을 뜻하지 않는다. CPU 초는 모든 스레드 합계다. 실제 GPU 사용은 VLC의 Using D3D11VA 기록과 별도 nvidia-smi dmon -s u의 dec 열로 확인한다.
 
 ## Live Photo
 

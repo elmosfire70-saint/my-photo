@@ -1,5 +1,15 @@
 # 결정 기록
 
+## 4K H.264와 VLC 잔여 오류
+
+0.10.1의 H.264는 소프트웨어로만 디코딩했다. 기존 통과 조건인 2% 손실을 허용하지 않고, 표시량·오디오와 GPU 사용 여부도 따로 확인한다.
+
+RTX 3060에서 기존 30fps 재검사 두 번은 손실 0장이었으나 GPU 미사용이었다. H.264 가속 시 30fps CPU 누적 시간은 9.05·7.83초에서 3.80·4.02초로 감소했다. 60fps 시험에서 가속만 켜면 3장 손실, 파일별 no-drop-late-frames는 2·3장 손실, VLC 엔진 설정은 두 번 모두 0장이었다. nvidia-smi dmon과 VLC D3D11VA 로그를 함께 확인했다. avformat 강제 지정은 탐색 시 기준 시계 오류가 발생해 사용하지 않는다.
+
+최종 Release --playback-test test-artifacts/probe-f102a avc60.mp4, probe-f102b uhd30.mp4, probe-f102c uhd60.mov 모두 통과. 순서대로 9초 표시율 59.94·30.06·59.93fps, 시작부터 측정 종료까지 VLC 누적 손실 0장, 프로세스 CPU 3.16·3.17·4.02초였다. 드래그 중간 위치로 이동하던 검사는 수정 전 실패하고 수정 후 통과했다. 드래그 종료 후 한 번만 탐색한다. 개별 탐색 시 Timestamp conversion failed, 종료 시 SetThumbNailClip, 작은 HEVC에서 변환기 탐색 로그는 남는다. 출력 지연이나 장시간 실사용 무손실을 보증하지 않는다.
+
+--slideshow-test test-artifacts/mix-slideshow-v102 및 게시 실행 파일의 --iphone-test test-artifacts/mix-iphone-v102pub test-artifacts/iphone-media-final 통과. 0.10.2 MSI WiX 검증 성공, e_sqlite3.dll의 기존 WIX1101 경고, SHA256 대조 일치. 설치는 실행하지 않았다.
+
 ## VLC 오류 및 4K
 
 정상 영상과 의도적으로 손상시킨 입력의 로그를 분리한다. 기존 WPF 소프트웨어 렌더링은 유지한다. 실측 표시는 VLC 통계 기준으로 모니터 실측과 구분한다.

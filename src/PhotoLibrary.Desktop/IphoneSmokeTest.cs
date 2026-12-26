@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media.Imaging;
 using LibVLCSharp.Shared;
 using PhotoLibrary.Index;
@@ -29,7 +30,8 @@ internal static class IphoneSmokeTest
             await UntilAsync(() => show.Movie.Player?.Time >= 1000, "fullscreen warmup");
             var player = show.Movie.Player!;
             using var media = player.Media!;
-            var video = media.Tracks.First(t => t.TrackType == TrackType.Video).Data.Video;
+            var track = media.Tracks.First(t => t.TrackType == TrackType.Video);
+            var video = track.Data.Video;
             var fps = (double)video.FrameRateNum / video.FrameRateDen;
             var first = media.Statistics!;
             var last = first;
@@ -48,12 +50,20 @@ internal static class IphoneSmokeTest
             }
             var seconds = watch.Elapsed.TotalSeconds;
             var shown = last.DisplayedPictures - first.DisplayedPictures;
-            var lost = last.LostPictures - first.LostPictures;
-            Console.WriteLine($"{video.Width}x{video.Height} {fps:F2}fps: {shown} displayed, {lost} lost, {shown / seconds:F2}fps, max stats gap {gap}ms, CPU {(process.TotalProcessorTime - cpu).TotalSeconds:F2}s");
+            var lost = last.LostPictures;
+            Console.WriteLine($"{video.Width}x{video.Height} {fps:F2}fps: {shown} displayed after warmup, {lost} lost since start, {shown / seconds:F2}fps, max stats gap {gap}ms, CPU {(process.TotalProcessorTime - cpu).TotalSeconds:F2}s");
             Check(player.IsPlaying && last.PlayedAudioBuffers > first.PlayedAudioBuffers && fps > 0 &&
-                shown >= seconds * fps * 0.95 && lost <= shown * 0.02 && gap < 600, "continuous video and audio");
-            show.Movie.Seek.Value = 0.25;
-            await UntilAsync(() => player.Position < 0.35, "seek back");
+                shown >= seconds * fps * 0.95 && lost == 0 && gap < 600, "continuous video and audio without loss");
+            if (track.Codec == BitConverter.ToUInt32("h264"u8) && (ulong)video.Width * video.Height >= 3840 * 2160)
+                Check(player.EnableHardwareDecoding, "UHD H.264 requests hardware decoding");
+            var seek = show.Movie.Seek;
+            seek.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            seek.Value = 0.5;
+            await Task.Delay(350);
+            Check(player.Position > 0.7 && seek.Value == 0.5, "drag defers seeking and preserves thumb");
+            seek.Value = 0.25;
+            seek.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+            await UntilAsync(() => player.Position is > 0.20f and < 0.35f, "seek back");
             await UntilAsync(() => player.IsPlaying && player.Time >= 4500 && media.Statistics is { } resumed &&
                 resumed.DisplayedPictures > last.DisplayedPictures + fps && resumed.PlayedAudioBuffers > last.PlayedAudioBuffers, "decode after seek");
             show.Movie.Pause();

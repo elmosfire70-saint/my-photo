@@ -2,6 +2,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using LibVLCSharp.Shared;
 using PhotoLibrary.Index;
@@ -14,7 +15,7 @@ public partial class VideoPane : UserControl, IDisposable
     private MediaPlayer? _player;
     private readonly DispatcherTimer _timer;
     private int _generation;
-    private bool _updating, _disposed;
+    private bool _updating, _draggingSeek, _disposed;
     private bool _live;
     internal event Action<string?>? Finished;
     internal MediaPlayer? Player => _player;
@@ -23,6 +24,13 @@ public partial class VideoPane : UserControl, IDisposable
     public VideoPane()
     {
         InitializeComponent();
+        Seek.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((_, _) => _draggingSeek = true), true);
+        Seek.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, e) =>
+        {
+            if (!_draggingSeek) return;
+            _draggingSeek = false;
+            if (!e.Canceled && _player?.IsSeekable == true) _player.Position = (float)Seek.Value;
+        }), true);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += (_, _) => UpdatePlayback();
     }
@@ -36,7 +44,7 @@ public partial class VideoPane : UserControl, IDisposable
         {
             Core.Initialize(Path.Combine(AppContext.BaseDirectory, "libvlc", "win-x64"));
             _engine = new LibVLC("--no-video-title-show", "--no-osd", "--no-metadata-network-access", "--no-sub-autodetect-file",
-                "--aout=directsound,mmdevice");
+                "--aout=directsound,mmdevice", "--no-drop-late-frames");
             _player = new MediaPlayer(_engine)
             {
                 Volume = (int)Volume.Value, EnableKeyInput = false
@@ -54,9 +62,9 @@ public partial class VideoPane : UserControl, IDisposable
         if (startTime > 0 && startTime < media.Duration)
             media.AddOption(FormattableString.Invariant($":start-time={startTime / 1000.0:F3}"));
         var video = track.Data.Video;
-        // 저해상도 HEVC 탐색 시 할당 실패와 H.264 표시 손실이 있어 UHD HEVC에만 가속을 허용한다.
-        var hevc = track.Codec == BitConverter.ToUInt32("hevc"u8);
-        _player!.EnableHardwareDecoding = hevc && (ulong)video.Width * video.Height >= 3840 * 2160;
+        var uhd = (ulong)video.Width * video.Height >= 3840 * 2160;
+        var h264 = track.Codec == BitConverter.ToUInt32("h264"u8);
+        _player!.EnableHardwareDecoding = uhd && (h264 || track.Codec == BitConverter.ToUInt32("hevc"u8));
         // 소프트웨어 디코더가 정지 중 반환된 출력 버퍼에 직접 쓰지 않도록 한다.
         if (!_player.EnableHardwareDecoding) media.AddOption(":no-avcodec-dr");
         _player.Media = media;
@@ -71,6 +79,7 @@ public partial class VideoPane : UserControl, IDisposable
     internal void Reset()
     {
         _generation++;
+        _draggingSeek = false;
         _live = false;
         _timer?.Stop();
         if (_player is not null)
@@ -122,14 +131,14 @@ public partial class VideoPane : UserControl, IDisposable
     }
     private void Seek_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (!_updating && _player?.IsSeekable == true) _player.Position = (float)e.NewValue;
+        if (!_updating && !_draggingSeek && _player?.IsSeekable == true) _player.Position = (float)e.NewValue;
     }
     private void UpdatePlayback()
     {
         if (_player is null || _disposed) return;
         _updating = true;
         Seek.IsEnabled = _player.IsSeekable;
-        Seek.Value = Math.Clamp(_player.Position, 0, 1);
+        if (!_draggingSeek) Seek.Value = Math.Clamp(_player.Position, 0, 1);
         _updating = false;
         Clock.Text = FormatTime(_player.Time) + " / " + FormatTime(_player.Length);
         var state = _player.State;
