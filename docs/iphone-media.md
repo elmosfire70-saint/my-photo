@@ -28,6 +28,15 @@
 
 12초 합성 영상 전용 검사다. F11에서 1초 예열 후 9초간 VLC 표시율(명목의 95% 이상), 재생 시작부터 측정 종료까지 누적 손실 0장, 통계 갱신 간격(600ms 미만), 오디오 버퍼 증가를 검사하고 드래그·뒤로 탐색·일시정지·재개를 확인한다. 통계는 묶음으로 갱신돼 갱신 간격이 화면 정지 시간을 뜻하지 않는다. CPU 초는 모든 스레드 합계다. 실제 GPU 사용은 VLC의 Using D3D11VA 기록과 별도 nvidia-smi dmon -s u의 dec 열로 확인한다.
 
+### 10분 연속 시험
+
+위 avc60.mp4를 반복해 단일 605초 파일로 만든다. 재생 검사에서 605초 이상은 짧은 탐색 검사 대신 예열 후 600초 동안 연속 재생한다. 합성 파일과 시험 복사본에 약 4GB가 필요하다.
+
+    & $ff -nostdin -v error -n -stream_loop 50 -i test-artifacts/avc60.mp4 -map 0:v -map 0:a -c:v copy -af aresample=async=1 -c:a aac -t 605 test-artifacts/avc-long103.mp4
+    dotnet src/PhotoLibrary.Desktop/bin/Release/net10.0-windows/PhotoLibrary.Desktop.dll --playback-test test-artifacts/probe-soak103 avc-long103.mp4
+
+30초마다 표시·손실·오디오 버퍼의 누적 수, 통계 갱신 최대 간격과 프로세스 전용 메모리를 출력한다. 음소거 검사이므로 스피커 음질이나 입 모양과 소리의 일치는 측정하지 않는다.
+
 ## Live Photo
 
 기존 DB는 **검색 최적화…**에서 새 백업 경로를 선택하고 v4로 전환한 뒤 사진과 영상 폴더를 각각 다시 수집한다. 새 DB는 최초 수집으로 충분하다. 다른 등록 폴더에 있고 파일명이 달라도 같은 DB에 두 파일을 수집하면 된다.

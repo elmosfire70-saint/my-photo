@@ -38,8 +38,9 @@ internal static class IphoneSmokeTest
             using var process = Process.GetCurrentProcess();
             var cpu = process.TotalProcessorTime;
             var watch = Stopwatch.StartNew();
-            long changed = 0, gap = 0;
-            while (watch.ElapsedMilliseconds < 9000)
+            var duration = media.Duration >= 605000 ? 600000 : 9000;
+            long changed = 0, gap = 0, report = 30000;
+            while (watch.ElapsedMilliseconds < duration)
             {
                 await Task.Delay(40);
                 var stats = media.Statistics!;
@@ -47,6 +48,12 @@ internal static class IphoneSmokeTest
                 gap = Math.Max(gap, now - changed);
                 if (stats.DisplayedPictures != last.DisplayedPictures) changed = now;
                 last = stats;
+                if (now >= report)
+                {
+                    process.Refresh();
+                    Console.WriteLine($"elapsed={now / 1000}s time={player.Time}ms displayed={stats.DisplayedPictures} lost={stats.LostPictures} audio={stats.PlayedAudioBuffers} maxGap={gap}ms private={process.PrivateMemorySize64 / 1048576}MiB");
+                    report += 30000;
+                }
             }
             var seconds = watch.Elapsed.TotalSeconds;
             var shown = last.DisplayedPictures - first.DisplayedPictures;
@@ -56,6 +63,11 @@ internal static class IphoneSmokeTest
                 shown >= seconds * fps * 0.95 && lost == 0 && gap < 600, "continuous video and audio without loss");
             if (track.Codec == BitConverter.ToUInt32("h264"u8) && (ulong)video.Width * video.Height >= 3840 * 2160)
                 Check(player.EnableHardwareDecoding, "UHD H.264 requests hardware decoding");
+            if (duration == 600000)
+            {
+                Check(player.Time >= 598000, "ten minutes of playback");
+                return;
+            }
             var seek = show.Movie.Seek;
             seek.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
             seek.Value = 0.5;
