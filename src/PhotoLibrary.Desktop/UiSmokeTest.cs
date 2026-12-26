@@ -15,6 +15,8 @@ internal static class UiSmokeTest
 {
     internal static async Task RunAsync(MainWindow window, string output)
     {
+        Check(RenderOptions.ProcessRenderMode == System.Windows.Interop.RenderMode.SoftwareOnly,
+            "photo UI avoids GPU rendering during resize and folder selection");
         output = Path.GetFullPath(output);
         if (!output.StartsWith(Path.GetFullPath("test-artifacts") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
             || Directory.Exists(output)) throw new IOException("UI test requires a new directory under test-artifacts.");

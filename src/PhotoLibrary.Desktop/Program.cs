@@ -27,6 +27,8 @@ internal static class Program
         }
         var database = testing ? Path.Combine(Path.GetFullPath(args[1]), "catalog.sqlite")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MyPhoto", "catalog.sqlite");
+        // 창 크기 변경·폴더 선택 중 그래픽 장치 응답 지연에 대비해 사진함의 WPF 가속만 우회합니다.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         var app = new Application();
         var window = new MainWindow(database, onlineMaps: !testing, checkStartup: !testing);
         var result = 0;
