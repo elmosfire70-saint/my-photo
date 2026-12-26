@@ -37,10 +37,9 @@ public partial class VideoPane : UserControl, IDisposable
             Core.Initialize(Path.Combine(AppContext.BaseDirectory, "libvlc", "win-x64"));
             _engine = new LibVLC("--no-video-title-show", "--no-osd", "--no-metadata-network-access", "--no-sub-autodetect-file",
                 "--aout=directsound,mmdevice");
-            // 이 PC에서 가속 디코더의 프레임 할당 실패를 피하고 단축키는 WPF에서 처리합니다.
             _player = new MediaPlayer(_engine)
             {
-                Volume = (int)Volume.Value, EnableHardwareDecoding = false, EnableKeyInput = false
+                Volume = (int)Volume.Value, EnableKeyInput = false
             };
             Surface.MediaPlayer = _player;
         }
@@ -48,12 +47,19 @@ public partial class VideoPane : UserControl, IDisposable
         using var media = new Media(_engine, path, FromType.FromPath);
         var status = await media.Parse(MediaParseOptions.ParseLocal, 5000);
         if (_disposed || generation != _generation) return;
-        if (status != MediaParsedStatus.Done || !media.Tracks.Any(track => track.TrackType == TrackType.Video))
+        var track = status == MediaParsedStatus.Done ? media.Tracks.FirstOrDefault(t => t.TrackType == TrackType.Video) : default;
+        if (status != MediaParsedStatus.Done || track.TrackType != TrackType.Video)
             throw new IOException("동영상 스트림을 읽을 수 없습니다. 손상·지원하지 않는 형식일 수 있습니다.");
         Reset();
         if (startTime > 0 && startTime < media.Duration)
             media.AddOption(FormattableString.Invariant($":start-time={startTime / 1000.0:F3}"));
-        _player!.Media = media;
+        var video = track.Data.Video;
+        // 저해상도 HEVC 탐색 시 할당 실패와 H.264 표시 손실이 있어 UHD HEVC에만 가속을 허용한다.
+        var hevc = track.Codec == BitConverter.ToUInt32("hevc"u8);
+        _player!.EnableHardwareDecoding = hevc && (ulong)video.Width * video.Height >= 3840 * 2160;
+        // 소프트웨어 디코더가 정지 중 반환된 출력 버퍼에 직접 쓰지 않도록 한다.
+        if (!_player.EnableHardwareDecoding) media.AddOption(":no-avcodec-dr");
+        _player.Media = media;
         PlayButton.IsEnabled = PauseButton.IsEnabled = StopButton.IsEnabled = true;
         Information.Text = $"재생 준비 · LibVLC {EngineVersion} · 재생 버튼을 누르세요.";
         Clock.Text = "00:00 / " + FormatTime(media.Duration);

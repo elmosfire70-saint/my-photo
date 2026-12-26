@@ -1,5 +1,17 @@
 # 결정 기록
 
+## VLC 오류 및 4K
+
+정상 영상과 의도적으로 손상시킨 입력의 로그를 분리한다. 기존 WPF 소프트웨어 렌더링은 유지한다. 실측 표시는 VLC 통계 기준으로 모니터 실측과 구분한다.
+
+기존 전체 화면에서 합성 UHD HEVC Main10 60fps와 H.264 30fps를 1초 예열 후 9초씩 측정했다. 각각 540·270장, 손실 0장, CPU 누적 23.11·8.06초였다. 소프트웨어 재생도 이 조건에서 끊김은 재현하지 못했다. RTX 3060 D3D11VA 사용 시 첫 비교에서 CPU 4.41·3.39초, 손실 0장이었다. 저해상도 HEVC까지 일괄 가속하면 탐색 시 프레임 할당 실패가 재현돼 제외한다. AVI(MPEG-4)·WMV2의 정지 직후 버퍼 오류는 단일 스레드 지정으로 해결되지 않았으나 소프트웨어 직접 렌더링을 끄면 사라졌다.
+
+VLC Win32의 CommonChangeThumbnailClip은 창 정리 시 SetThumbnailClip에 NULL을 보낸다. 0x800706F4는 이때도 발생하며 WPF Closed 대신 Closing에서 해제해도 같았다. 효과 없는 종료 순서 변경은 제외한다. https://github.com/videolan/vlc/blob/3.0.x/modules/video_output/win32/common.c
+
+H.264 가속은 300ms 캐시에서 13장, 기본 캐시에서도 5장 손실이 발생해 제외했다. 기본 캐시·UHD HEVC만 가속하는 최종 Release에서 probe-final60은 526장 표시·0장 손실·CPU 3.36초, probe-final30은 267장 표시·3장 손실·CPU 7.73초였다. VLC 통계 갱신 사이 최대 529·530ms이며 개별 프레임이 실제 모니터에 표시된 시각은 아니다. HEVC 뒤로 탐색 시 타임스탬프 오류는 캐시·스레드·위치 지정 방식 변경으로 해결되지 않았으나 재생·오디오가 계속 진행됐다. 작은 HEVC Main10의 초기 변환기 탐색 실패 후 다른 변환기가 선택되고 영상이 정상 출력됐다. 해당 로그는 숨기지 않는다.
+
+Release 빌드와 --playback-test (probe-final60, probe-final30), --smoke-test test-artifacts/mix-smoke-v101, --slideshow-test test-artifacts/mix-slideshow-v101, 게시 실행 파일의 --iphone-test test-artifacts/mix-iphone-v101pub test-artifacts/iphone-media-final 모두 exit 0. WiX 빌드·검증 성공(기존 e_sqlite3.dll WIX1101), MSI SHA256 FB0A55A962315B1571FD918CD4C796A158C3EF7EE61AAD6BA049510854329D42 일치. 설치·장시간 재생·실제 사용자 영상은 시험하지 않았다.
+
 ## 동영상 전체 화면과 혼합 슬라이드쇼
 
 기존 폴더는 다시 수집한다. DB 구조를 바꾸지 않고 ffprobe의 파일 전용 제한을 유지한다. Live Photo 식별자는 기존 MOV·MP4로 제한한다. 사진 선읽기에서 영상은 경로만 준비하고 재생할 때 VLC로 연다. 원본은 변환하지 않는다.

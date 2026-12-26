@@ -12,6 +12,58 @@ namespace PhotoLibrary.Desktop;
 
 internal static class IphoneSmokeTest
 {
+    internal static async Task PlaybackAsync(MainWindow window, string output, string clip)
+    {
+        var path = Catalog.ResolveMediaPath("test-artifacts", clip);
+        var root = Path.GetFullPath(Path.Combine(output, "movie"));
+        Directory.CreateDirectory(root);
+        File.Copy(path, Path.Combine(root, Path.GetFileName(path)));
+        await window.ScanFolderAsync(root);
+        window.PhotoList.SelectedIndex = 0;
+        await window.PreviewTask;
+        window.VideoPanel.Volume.Value = 0;
+        var show = window.CreateSlideshow(false) ?? throw new Exception("FAIL: fullscreen unavailable");
+        show.Show();
+        try
+        {
+            await UntilAsync(() => show.Movie.Player?.Time >= 1000, "fullscreen warmup");
+            var player = show.Movie.Player!;
+            using var media = player.Media!;
+            var video = media.Tracks.First(t => t.TrackType == TrackType.Video).Data.Video;
+            var fps = (double)video.FrameRateNum / video.FrameRateDen;
+            var first = media.Statistics!;
+            var last = first;
+            using var process = Process.GetCurrentProcess();
+            var cpu = process.TotalProcessorTime;
+            var watch = Stopwatch.StartNew();
+            long changed = 0, gap = 0;
+            while (watch.ElapsedMilliseconds < 9000)
+            {
+                await Task.Delay(40);
+                var stats = media.Statistics!;
+                var now = watch.ElapsedMilliseconds;
+                gap = Math.Max(gap, now - changed);
+                if (stats.DisplayedPictures != last.DisplayedPictures) changed = now;
+                last = stats;
+            }
+            var seconds = watch.Elapsed.TotalSeconds;
+            var shown = last.DisplayedPictures - first.DisplayedPictures;
+            var lost = last.LostPictures - first.LostPictures;
+            Console.WriteLine($"{video.Width}x{video.Height} {fps:F2}fps: {shown} displayed, {lost} lost, {shown / seconds:F2}fps, max stats gap {gap}ms, CPU {(process.TotalProcessorTime - cpu).TotalSeconds:F2}s");
+            Check(player.IsPlaying && last.PlayedAudioBuffers > first.PlayedAudioBuffers && fps > 0 &&
+                shown >= seconds * fps * 0.95 && lost <= shown * 0.02 && gap < 600, "continuous video and audio");
+            show.Movie.Seek.Value = 0.25;
+            await UntilAsync(() => player.Position < 0.35, "seek back");
+            await UntilAsync(() => player.IsPlaying && player.Time >= 4500 && media.Statistics is { } resumed &&
+                resumed.DisplayedPictures > last.DisplayedPictures + fps && resumed.PlayedAudioBuffers > last.PlayedAudioBuffers, "decode after seek");
+            show.Movie.Pause();
+            await UntilAsync(() => player.State == VLCState.Paused, "pause after playback");
+            show.Movie.Play();
+            await UntilAsync(() => player.IsPlaying && player.Time > 5500, "resume");
+        }
+        finally { show.Close(); }
+    }
+
     internal static async Task RunAsync(MainWindow window, string output, string fixtures)
     {
         output = Path.GetFullPath(output);
